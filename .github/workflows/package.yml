@@ -127,6 +127,21 @@ jobs:
             systemos=$(python3 ../UniXNU/unixnu ipsw fetch --os "${{ inputs.os }}" -D . "Cryptex1,SystemTrustCache" | tail -n 1)
             python3 ../UniXNU/scripts/bundle-ipsw-trust.py "$RUNNER_TEMP/apple-trust.bundle" "$static" "$systemos"
           fi
+      - name: re-pin DarwinBoot and RamBlock after fetch
+        # unixnu fetch runs `git submodule update`, which puts the two clean submodules back on the
+        # gitlinks of the UniXNU base commit: DarwinBoot 59fcf5d and RamBlock 00a6e5dd. The patches
+        # under patches/darwinboot and the RamBlock the firmware step needs are written against the
+        # commits apply-upstream-patches.sh pinned (f4fda813 / 847e7207); with 59fcf5d the
+        # 01-entry-poc-clean.patch hunk at Entry.S:27 does not apply (run 3 failed exactly there).
+        run: |
+          re-pin() {
+            local dir=$1 url=$2 sha=$3
+            git -C "$dir" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$sha"
+            git -C "$dir" checkout -q "$sha"
+            echo "$dir $(git -C "$dir" rev-parse --short HEAD)"
+          }
+          re-pin UniXNU/drivers/DarwinBoot https://github.com/UniXNU/DarwinBoot.git f4fda8138f421dad6c85c7911505c74f37c83478
+          re-pin UniXNU/drivers/RamBlock https://github.com/UniXNU/RamBlock.git 847e7207056bd9d2b93543b43cc272fdf6ebf57d
       - name: restore rust metal bridge cache
         id: bridge-cache
         if: ${{ !inputs.root_image_only }}
