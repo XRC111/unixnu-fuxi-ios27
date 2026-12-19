@@ -48,6 +48,13 @@ jobs:
           repository: Mrioosts/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
+      - name: apply device upstream patches
+        # The README's build flow is: clone Kerfand/UniXNU, then run this script, which checks out
+        # the base commit of every upstream-patches/*.patch and applies it. Without it the plain
+        # Mrioosts/UniXNU main has the old Ath12kWifi pin (61c3fac, no nw_wifi_awdl_set_events),
+        # while package/WifiProbe.cpp already calls the AWDL API (b5c542ab + the patch).
+        run: |
+          UniXNU-fuxi/scripts/apply-upstream-patches.sh
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then
