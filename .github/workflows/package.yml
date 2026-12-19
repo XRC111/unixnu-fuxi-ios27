@@ -98,7 +98,10 @@ jobs:
               raise SystemExit('Set repository secret FUXI_A740_ZAP_MBN_B64 to the base64-encoded Xiaomi 13 a740_zap.mbn.')
           blob = base64.b64decode(raw_b64)
           expected_bytes = 12088
-          expected_sha = '4d6dc27cd353e5833e18c7566e0d7f8d91e2357eb99dac1ff4915d7a581ed587'
+          # This unit's ZAP, from its own /vendor/firmware/a740_zap.{mdt,b00,b01,b02} pulled with adb and
+          # joined by squash-mdt.py. The upstream pin was the author's unit; the ZAP is TrustZone-signed per
+          # device, so the one whose signature the firmware checks is this phone's.
+          expected_sha = 'd7b9ec4391ed6d5e0fbefbedfc66ede92e9c5b2b85bb8c27ee8bf6fda115efcf'
           actual_sha = hashlib.sha256(blob).hexdigest()
           if len(blob) != expected_bytes or actual_sha != expected_sha:
               raise SystemExit(f'FUXI_A740_ZAP_MBN_B64 mismatch: got {len(blob)} bytes sha256={actual_sha}, want {expected_bytes} bytes sha256={expected_sha}')
