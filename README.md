@@ -11,15 +11,15 @@
 | [Kerfand/NativeMetal（`fuxi-ios27` 分支）](https://github.com/Kerfand/NativeMetal/tree/fuxi-ios27) | GPU 驱动的 iOS 27 移植 |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | SM8550 共享支持，版本固定在 [feeds.toml](feeds.toml) |
 
-## 近期更新 · 第 556–559 轮
+## 近期更新 · 第 605–620 轮
 
-第 556 轮已在小米 13 上进入锁屏。第 559 轮沿用同一份内核和 GPU 驱动，切换为 Apple USB。第 557–558 轮试用的新版 NativeMetal 已撤回，当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
+第 620 轮完成 GPS 定位链路：拉起 SM8550 MPSS/GNSS，经 QMI LOC 发布 `FuxiGnss` 并由 `fuxi-sensord` 通过 `CoreLocation` 喂给 `locationd`，同时修复 `locationd` 的 Cohort FPAC 崩溃（App Store 白屏根因）。第 572–598 轮已完成蓝牙扫描/共存、手电筒 UI→硬件、文件 App 崩溃与自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
 
 | 模块 | 变化 |
 | --- | --- |
-| 显示与功耗 | 调整亮屏时的亮度恢复逻辑，加入 PSCI 空闲支持、CPU 高温限频和 GPU 触摸升频时长限制。帧率探针统计屏幕实际提交显示的帧数，尚未验证各项桌面操作平均达到 105 FPS。 |
-| 无线 | 更新 Wi-Fi 与蓝牙共存策略，调整 2.4 GHz 网络下的低功耗蓝牙扫描节奏。发现设备数量和配对仍需实测。 |
-| 启动与存储 | 适配 DarwinBoot 缓存清理逻辑，通过 [ShengUfs 补丁](patches/components/ShengUfs-fuxi-root.patch) 保留启动时选择根分区的能力。 |
+| 定位（GPS） | 拉起 MPSS/GNSS（PAS 元数据放 `cdsp_region` 低 4 GiB 物理地址）；`fuxi_modem.c` 以 QMI LOC `0x10` 客户端设置 `STANDALONE` 模式、注入 UTC 时间并以 1 Hz 上报位置/卫星；`FuxiGnss` IOKit 服务 + `fuxi-sensord` 经 `CLSimulationManager` 接入 `locationd`；`locationd` 禁用自动 Cohort 合并以避开 FPAC 崩溃。 |
+| 无线、手电筒与系统应用 | 修复蓝牙经典查询与 BLE 共存调度后扫描数量提升；手电筒从锁屏/控制中心 UI 到硬件全链路点亮；文件 App 由 `fuxi-union-one-volume.patch` 修复 bindfs 卷 `FINode(/)` 解析；自动亮度接入 ALS 元数据与 `DisplayBrightness` 通知转发。 |
+| 构建与 CI | GitHub `package` 工作流先应用 `upstream-patches/`，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并跑完打包，产出 `images-ios-27.0.1-24A446-v57ap`（`boot.img`、`payload.img`、`kernel.macho` 等）。 |
 
 串口调试默认使用 [board.toml](board.toml) 中的 `qcom-usb-debug=1`。要使用 Apple USB，请将该参数替换为 `usb=1`，再重新打包载荷和启动镜像。Apple USB 模式下无法通过串口截图、模拟触摸或远程重启。
 
@@ -52,14 +52,14 @@
 | Wi-Fi | ✅ | 正常上网、连接5G Wifi、下载972.80Mbps、上传60.25Mbps |
 | USB | ✅ | 工作正常、串口:日志、重启、截图、触摸 AppleUSB:连接爱思助手 |
 | GPU | ✅ | 工作正常、最高频率、支持调频、最高120hz |
-| GPS | ✅ | | GPS | ✅ | 工作正常、定位正常、卫星待测试 | |
+| GPS | ✅ | 工作正常、定位正常、卫星待测试 |
 | 天气 App | ⚠️ | 换用 NativeMetal 后会卡死或闪退 |
 | 相机 | ⚠️ | 四颗摄像头均已在真机上保存 HEIC 照片，详见[相机进展](#相机进展) |
 | 基带 / SIM | ❌ | 当前分支已移除实验性基带支持，具体见 https://github.com/yigezhong011-ops/ios-fuxi  |
 
 ✅ 可工作 · ⚠️ 不完全工作 · ❌ 不工作
 
-其他已知问题：未实现 Wi-Fi 随机 MAC，设置里会显示“隐私警告”；文件 App 会闪退。
+其他已知问题：未实现 Wi-Fi 随机 MAC，设置里会显示“隐私警告”。
 
 ### 相机进展
 
@@ -92,7 +92,7 @@ brew install rustup && rustup toolchain install 1.98.0 --profile minimal --compo
 | 输入 | 来源 |
 | --- | --- |
 | `iPhone18,3_27.0.1_24A446_Restore.ipsw` | 苹果官方固件，用 `UNIXNU_IPSW` 指定本地文件 |
-| `a740_zap.mbn` | 小米 13 官方固件里由 TrustZone 签名的 GPU ZAP，用 `FUXI_A740_ZAP_MBN` 指定；构建时核对 SHA-256 `4d6dc27c…` |
+| `a740_zap.mbn` | 小米 13 官方固件里由 TrustZone 签名的 GPU ZAP（每台设备独立签名），用 `FUXI_A740_ZAP_MBN` 指定；当前仓库单元核对 SHA-256 `d7b9ec43…` |
 | 平台种子 | 自己选一个固定的十六进制数，用 `UNIXNU_UNIQUE_CHIP_ID` 指定，以后保持不变 |
 
 ```bash
@@ -115,6 +115,8 @@ ln -sfn ../../../UniXNU-fuxi/os-profiles/$OS UniXNU/profiles/os/$OS
 ```
 
 脚本直接固定 DarwinBoot 和 RamBlock 版本，其余补丁按文件头标注的提交应用。NativeMetal 需按[驱动说明](scripts/nativemetal/)单独构建。
+
+> 注意：`unixnu fetch` 与 `scripts/package.sh` 的 deps 会再次执行 `git submodule update`，把干净的 DarwinBoot / RamBlock 重置回 UniXNU 记录的 gitlink（`59fcf5d` / `00a6e5dd`），导致固件阶段 `patches/darwinboot/01-entry-poc-clean.patch` 在 `Entry.S:27` 打不上。CI 在 fetch 后重新 checkout `f4fda813` / `847e7207`，并在两个子模块的 README 留一行本地修改（deps 会跳过有 tracked 修改的子模块）；本地按 [`.github/workflows/package.yml`](.github/workflows/package.yml) 的 `re-pin DarwinBoot and RamBlock after fetch` 步骤同样处理。
 
 ### 3. 选择配置并检查
 
@@ -212,6 +214,10 @@ python3 fuxi-ctl.py --log ~/fuxi.log status                     # 状态
 python3 fuxi-ctl.py --log ~/fuxi.log shot --out screen.png      # 截图
 python3 fuxi-ctl.py --log ~/fuxi.log reboot-fastboot            # 回到 fastboot
 ```
+
+### GitHub Actions
+
+[`.github/workflows/package.yml`](.github/workflows/package.yml) 在 `macos-26` 上按同一流程打包并上传 `boot.img`、`payload.img`、`kernel.macho` 等（产物保留 7 天）。在仓库 Secrets 配置 `UNIXNU_UNIQUE_CHIP_ID`（平台种子）与 `FUXI_A740_ZAP_MBN_B64`（本机 `a740_zap.mbn` 的 Base64）后，可手动 `workflow_dispatch` 触发。
 
 ## 文档
 

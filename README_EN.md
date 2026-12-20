@@ -11,15 +11,15 @@
 | [Kerfand/NativeMetal (branch `fuxi-ios27`)](https://github.com/Kerfand/NativeMetal/tree/fuxi-ios27) | iOS 27 port of the GPU driver |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support, pinned in [feeds.toml](feeds.toml) |
 
-## Current build · rounds 556–559
+## Recent updates · rounds 605–620
 
-Round 556 reached the lock screen on a Xiaomi 13. Round 559 uses the same kernel and GPU bundle with Apple USB enabled. The NativeMetal update tested in rounds 557–558 was reverted. The [NativeMetal patch](upstream-patches/NativeMetal.patch) targets FoXLinne commit `3ecd503b`.
+Round 620 brings up the GPS chain: SM8550 MPSS/GNSS is started, QMI LOC publishes `FuxiGnss`, and `fuxi-sensord` feeds `locationd` through `CoreLocation`; it also fixes the `locationd` Cohort FPAC crash behind the App Store blank screen. Rounds 572–598 fixed Bluetooth discovery/coexistence, the flashlight UI-to-hardware path, the Files app crash and auto-brightness. The [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
 
 | Area | Changes |
 | --- | --- |
-| Display and power | Updated display wake and brightness handling, added PSCI idle support and temperature limits for CPU boost, and bounded GPU touch boost. The frame probe counts display latches. A 105 FPS average across UI gestures remains unverified. |
-| Wireless | Updated Wi-Fi and Bluetooth coexistence during BLE scans. Discovery counts and pairing still need device testing. |
-| Storage and boot | Rebased the DarwinBoot cache maintenance patch and retained runtime root partition selection with a [ShengUfs patch](patches/components/ShengUfs-fuxi-root.patch). |
+| Positioning (GPS) | Starts MPSS/GNSS with PAS metadata in the low 4 GiB `cdsp_region` address; `fuxi_modem.c` registers a QMI LOC `0x10` client in `STANDALONE` mode, injects UTC time and reports position/satellites at 1 Hz; the `FuxiGnss` IOKit service and `fuxi-sensord` bridge fixes into `locationd` via `CLSimulationManager`; `locationd` disables automatic cohort merging to avoid the FPAC crash. |
+| Wireless, flashlight and system apps | Fixed Bluetooth inquiry/BLE coexistence scheduling to raise discovery counts; the flashlight works end to end from the Lock Screen and Control Center; the Files app crash from bindfs `FINode(/)` resolution is fixed by `fuxi-union-one-volume.patch`; auto-brightness uses ALS metadata and forwards `DisplayBrightness` notifications. |
+| Build and CI | The GitHub `package` workflow applies `upstream-patches/` first, re-pins DarwinBoot `f4fda813` / RamBlock `847e7207` after fetch, then packages `images-ios-27.0.1-24A446-v57ap` (`boot.img`, `payload.img`, `kernel.macho`, etc.). |
 
 For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For Apple USB, replace that argument with `usb=1` and rebuild the payload and boot image. Apple USB disables serial screenshots, touch commands and remote reboot.
 
@@ -59,7 +59,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 
 ✅ works · ⚠️ works in part · ❌ does not work
 
-Other known issues: no randomized Wi-Fi MAC, so Settings shows a privacy warning; the Files app crashes.
+Other known issues: no randomized Wi-Fi MAC, so Settings shows a privacy warning.
 
 ### Camera status
 
@@ -92,7 +92,7 @@ You also need the following (none of it is in this repository; do not commit it)
 | Input | Source |
 | --- | --- |
 | `iPhone18,3_27.0.1_24A446_Restore.ipsw` | Apple restore image; point `UNIXNU_IPSW` at the local file |
-| `a740_zap.mbn` | The TrustZone-signed GPU ZAP of the Xiaomi 13 stock firmware, given by `FUXI_A740_ZAP_MBN`; the build checks SHA-256 `4d6dc27c…` |
+| `a740_zap.mbn` | The TrustZone-signed GPU ZAP of the Xiaomi 13 stock firmware (signed per device), given by `FUXI_A740_ZAP_MBN`; this repository unit is checked against SHA-256 `d7b9ec43…` |
 | Platform seed | Any hexadecimal number of your own, given by `UNIXNU_UNIQUE_CHIP_ID`; keep it the same from then on |
 
 ```bash
@@ -115,6 +115,8 @@ ln -sfn ../../../UniXNU-fuxi/os-profiles/$OS UniXNU/profiles/os/$OS
 ```
 
 The script pins DarwinBoot and RamBlock directly. Other patched components use the revision in each patch header. Build NativeMetal separately using the [driver instructions](scripts/nativemetal/).
+
+> Note: `unixnu fetch` and the `deps` step of `scripts/package.sh` run `git submodule update` again, resetting the clean DarwinBoot / RamBlock submodules to the UniXNU gitlinks (`59fcf5d` / `00a6e5dd`); the firmware step then fails to apply `patches/darwinboot/01-entry-poc-clean.patch` at `Entry.S:27`. CI re-checks out `f4fda813` / `847e7207` after fetch and leaves one local line in each submodule README so `deps` skips submodules with modified tracked files. Locally, follow the `re-pin DarwinBoot and RamBlock after fetch` step in [`.github/workflows/package.yml`](.github/workflows/package.yml).
 
 ### 3. Select the configuration and check it
 
@@ -212,6 +214,10 @@ python3 fuxi-ctl.py --log ~/fuxi.log status                     # status
 python3 fuxi-ctl.py --log ~/fuxi.log shot --out screen.png      # screenshot
 python3 fuxi-ctl.py --log ~/fuxi.log reboot-fastboot            # back to fastboot
 ```
+
+### GitHub Actions
+
+[`.github/workflows/package.yml`](.github/workflows/package.yml) runs the same flow on `macos-26` and uploads `boot.img`, `payload.img`, `kernel.macho` and more (kept for 7 days). Configure the repository secrets `UNIXNU_UNIQUE_CHIP_ID` (platform seed) and `FUXI_A740_ZAP_MBN_B64` (Base64 of this phone's `a740_zap.mbn`), then trigger it manually with `workflow_dispatch`.
 
 ## Documentation
 
