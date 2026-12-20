@@ -55,7 +55,7 @@
 | GPS | ✅ | 工作正常、定位正常、卫星待测试 |
 | 天气 App | ⚠️ | 换用 NativeMetal 后会卡死或闪退 |
 | 相机 | ⚠️ | 四颗摄像头均已在真机上保存 HEIC 照片，详见[相机进展](#相机进展) |
-| 基带 / SIM | ❌ | 当前分支已移除实验性基带支持，具体见 https://github.com/yigezhong011-ops/ios-fuxi  |
+| 基带 / SIM | ⚠️ | 已并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC）；基带/GNSS 默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关），本仓库尚未完成真机实测。`fuxi-baseband-fw-mount.patch` 会尝试挂载 `/private/var/ngpu/baseband-fw/standalone`，若 addon 未带 `Mav25` 的 `Info.plist`/`Options.plist` 则 ABM 固件查找仍待验证。 |
 
 ✅ 可工作 · ⚠️ 不完全工作 · ❌ 不工作
 

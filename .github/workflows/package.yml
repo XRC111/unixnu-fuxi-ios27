@@ -55,6 +55,14 @@ jobs:
         # while package/WifiProbe.cpp already calls the AWDL API (b5c542ab + the patch).
         run: |
           UniXNU-fuxi/scripts/apply-upstream-patches.sh
+      - name: emit the configured /baseband ADT node
+        # UniXNU devicetree.py emits defaults/options/product/buttons; the baseband bridge needs /baseband
+        # in the ADT so launchd selects the cellular CommCenter job.
+        run: |
+          f=UniXNU/scripts/unixnu/devicetree.py
+          grep -q "for name in ('defaults', 'options', 'product', 'buttons'):" "$f"
+          sed -i '' "s/for name in ('defaults', 'options', 'product', 'buttons'):/for name in ('defaults', 'options', 'product', 'buttons', 'baseband'):/" "$f"
+          grep -q "'buttons', 'baseband'" "$f"
       - name: tools
         run: |
           if [ "${{ inputs.root_image_only }}" = "true" ]; then

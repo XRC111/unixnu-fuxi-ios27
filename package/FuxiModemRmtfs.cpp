@@ -153,6 +153,20 @@ bool loadFile(unsigned index)
     file.present = true;
     printf("FUXI_RMTFS: the partition %s (%s) is %llu bytes, read into memory of ours\n", partition, path,
            static_cast<unsigned long long>(bytes));
+    {
+        /* Read-only diagnostic: the first bytes and how much of the partition is not zero. An empty
+           (zeroed) fsg or modemst means the modem has no factory/provisioning data to rebuild its EFS
+           from, which is the first thing to rule out when the card reaches the modem but its USIM
+           application never leaves DETECTED. Nothing is written. */
+        uint32_t nonzero = 0;
+        for (uint64_t i = 0; i < bytes; ++i) nonzero += file.data[i] != 0 ? 1u : 0u;
+        printf("FUXI_RMTFS: %s first 16: %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x, nonzero %u of %llu\n",
+               partition, file.data[0], file.data[1], file.data[2], file.data[3],
+               file.data[4], file.data[5], file.data[6], file.data[7],
+               file.data[8], file.data[9], file.data[10], file.data[11],
+               file.data[12], file.data[13], file.data[14], file.data[15],
+               nonzero, static_cast<unsigned long long>(bytes));
+    }
     return true;
 }
 
@@ -355,10 +369,79 @@ extern "C" int fuxi_rmtfs_share(void)
 }
 
 /* The adapter's callbacks, for the component's protocol half. */
+
+/* The boot manifest hash the port publishes on IORegistry /chosen during its SystemOS mount. The FDT does not
+ * carry it (setProperty goes to the IORegistry), so the firmware writer asks here. */
+extern "C" int fuxi_boot_manifest_hash(unsigned char *out, unsigned size)
+{
+    if (!out || size < 48) return 0;
+    IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+    if (!chosen) return 0;
+    OSData *value = OSDynamicCast(OSData, chosen->getProperty("boot-manifest-hash"));
+    const bool ok = value && value->getLength() == 48;
+    if (ok) memcpy(out, value->getBytesNoCopy(), 48);
+    chosen->release();
+    return ok ? 1 : 0;
+}
+
 extern "C" const struct fuxi_rmtfs_ops *fuxi_rmtfs_ops(void)
 {
     static const struct fuxi_rmtfs_ops ops = {
         rmtfsOpen, rmtfsRead, rmtfsWrite, rmtfsClose, rmtfsBuffer, rmtfsFileSize,
     };
     return &ops;
+}
+
+/* Writes the files the modem has changed to the Data volume, one call at a time. The parent directory is the one
+ * the boot already uses (/private/var/db), because creating one needs a process and this thread has none. A
+ * failure is counted and not fatal: the copy in memory is what serves the modem for the rest of the boot. */
+extern "C" void fuxi_rmtfs_flush(void)
+{
+    for (unsigned i = 0; i < FUXI_RMTFS_FILES; ++i) {
+        File &file = gFiles[i];
+        if (!gDirty[i] || !file.present || !file.data || !file.size) continue;
+        gDirty[i] = 0;
+        char path[96];
+        snprintf(path, sizeof path, "/private/var/db/coachz-rmtfs-%s", fuxi_rmtfs_files[i].partition);
+        vfs_context_t ctx = vfs_context_current();
+        vnode_t vp = NULLVP;
+        int error = vnode_open(path, O_CREAT | O_TRUNC | FWRITE | O_NOFOLLOW, 0644, 0, &vp, ctx);
+        if (error) {
+            gPersistFailed++;
+            gPersistError = error;
+            printf("FUXI_RMTFS: %s: the copy could not be written to the Data volume (%d)\n",
+                   fuxi_rmtfs_files[i].partition, error);
+            continue;
+        }
+        uint64_t at = 0;
+        while (at < file.size) {
+            const uint32_t piece = (file.size - at) > (1u << 20) ? (1u << 20) : static_cast<uint32_t>(file.size - at);
+            int resid = 0;
+            const int failed = vn_rdwr(UIO_WRITE, vp, reinterpret_cast<caddr_t>(file.data + at), piece, at,
+                                       UIO_SYSSPACE, 0, vfs_context_ucred(ctx), &resid, NULL);
+            if (failed || resid) { gPersistFailed++; gPersistError = failed ? failed : EIO; break; }
+            at += piece;
+        }
+        vnode_close(vp, FWRITE, ctx);
+        if (at == file.size) {
+            gPersisted++;
+            printf("FUXI_RMTFS: %s: %llu bytes of the modem's writes saved to %s\n", fuxi_rmtfs_files[i].partition,
+                   static_cast<unsigned long long>(at), path);
+        } else {
+            printf("FUXI_RMTFS: %s: only %llu of %llu bytes were written (%d)\n", fuxi_rmtfs_files[i].partition,
+                   static_cast<unsigned long long>(at), static_cast<unsigned long long>(file.size), gPersistError);
+        }
+    }
+}
+/* The counters, for the board's report. */
+extern "C" void fuxi_rmtfs_counters(uint32_t *out, unsigned count)
+{
+    if (!out || count < 7) return;
+    out[0] = gOpens;
+    out[1] = gCloses;
+    out[2] = gReads;
+    out[3] = gWrites;
+    out[4] = gSectorsRead;
+    out[5] = gSectorsWritten;
+    out[6] = gRefused;
 }

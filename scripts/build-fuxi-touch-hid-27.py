@@ -472,15 +472,38 @@ def main():
     bsd_rec = json.loads((OBJ / 'bsd/DEVELOPMENT/kern_exec.o.json').read_text().strip().rstrip(','))
     compile_from_record(bsd_rec, pkg / 'AdspFirmware.c', OUT / 'AdspFirmware.o', extra=adsp_inc, is_cpp=False)
     adsp_objects.append(OUT / 'AdspFirmware.o')
-    # GNSS transport shares the ADSP IPCC handler. Keep modem MDT symbols separate.
-    for stem in ('FuxiModemProbe.cpp', 'FuxiModemRmtfs.cpp', 'FuxiModemTftp.cpp',
-                 'FuxiModemFirmware.c', 'FuxiRpmhCorner.c', 'ModemGlink.c',
-                 'modem_qrtr.c', 'fuxi_modem.c', 'QcomMdt.c'):
-        cpp = stem.endswith('.cpp')
-        obj = OUT / ('gnss_' + Path(stem).stem + '.o')
-        compile_from_record(cxx_rec if cpp else bsd_rec, pkg / 'gnss' / stem, obj,
-                            extra=adsp_inc + ['-fsanitize-trap=signed-integer-overflow'], is_cpp=cpp)
-        adsp_objects.append(obj)
+    plat = ROOT / 'kits/Sm8550Platform'
+    # Baseband: Fuxi modem bring-up + fuxi_ipa + COACHZ bridge + GNSS QMI LOC (defaults ON; fuxi-modem=0/fuxi-gnss=0 off).
+    FUXI_MODEM_CONST_TO_DATA = {
+        'FuxiModemProbe', 'FuxiModemRmtfs', 'FuxiModemTftp', 'ModemGlink', 'modem_qrtr',
+        'fuxi_modem', 'fuxi_ipa', 'FuxiModemFirmware', 'FuxiRpmhCorner', 'FuxiModemStubs', 'coachz_baseband',
+    }
+    def modem_const_to_data(stem, obj):
+        if stem in FUXI_MODEM_CONST_TO_DATA:
+            tmp = Path(str(obj) + '.r.o')
+            run(['xcrun', 'ld', '-r', '-arch', 'arm64e',
+                 '-rename_section', '__DATA', '__const', '__DATA', '__data', str(obj), '-o', str(tmp)])
+            tmp.replace(obj)
+    modem_inc = ['-I', pkg, '-I', plat, '-I', ROOT / 'kits/ArmSmmu4K', '-Oz', '-Wno-error', '-w']
+    modem_objects = []
+    for src_name in ('FuxiModemProbe.cpp', 'FuxiModemRmtfs.cpp', 'FuxiModemTftp.cpp', 'coachz_baseband.cpp'):
+        src_p = pkg / src_name
+        dst = OUT / (src_p.stem + '.o')
+        compile_from_record(cxx_rec, src_p, dst, extra=modem_inc + ['-fsanitize-trap=signed-integer-overflow'], is_cpp=True)
+        modem_const_to_data(src_p.stem, dst)
+        if src_p.stem == 'coachz_baseband':
+            late = OUT / 'coachz_baseband.late.o'
+            run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+                 '--globalize-symbol=__GLOBAL__sub_I_coachz_baseband.cpp', dst, late])
+            dst = late
+        modem_objects.append(dst)
+    for src_name in ('ModemGlink.c', 'modem_qrtr.c', 'fuxi_modem.c', 'fuxi_ipa.c', 'FuxiModemFirmware.c', 'FuxiRpmhCorner.c', 'FuxiModemStubs.c'):
+        src_p = pkg / src_name
+        dst = OUT / (src_p.stem + '.o')
+        rec = bsd_rec if src_name in ('fuxi_modem.c', 'fuxi_ipa.c', 'FuxiModemFirmware.c') else c_rec
+        compile_from_record(rec, src_p, dst, extra=modem_inc + ['-fsanitize-trap=signed-integer-overflow'], is_cpp=False)
+        modem_const_to_data(src_p.stem, dst)
+        modem_objects.append(dst)
     # fuxi r351: the SSC sensors manager (scyx2611/fuxi-ios fuxi_sensors.c) goes through the VFS and the BSD headers as well
     compile_from_record(bsd_rec, pkg / 'fuxi_sensors.c', OUT / 'fuxi_sensors.o', extra=adsp_inc + ['-Oz'], is_cpp=False)
     adsp_objects.append(OUT / 'fuxi_sensors.o')
@@ -550,6 +573,7 @@ def main():
         *adsp_objects,
         *video_objects,
         *bt_objects,
+        *modem_objects,
     ]
     run(['xcrun', 'ar', 'rcs', archive, *objects])
     (OUT / 'build-report.json').write_text(json.dumps({

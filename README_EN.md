@@ -55,7 +55,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | GPS | ✅ | Working properly, positioning functional; satellite connectivity pending testing |
 | Weather app | ⚠️ | Can freeze or crash since switching to NativeMetal. |
 | Camera | ⚠️ | All four cameras have saved HEIC photos on the device. See [camera status](#camera-status). |
-| Baseband / SIM | ❌ | Experimental modem support has been removed from this branch. See [yigezhong011-ops/ios-fuxi](https://github.com/yigezhong011-ops/ios-fuxi) for details. |
+| Baseband / SIM | ⚠️ | Merged the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON (`fuxi-modem=0`, `fuxi-gnss=0` disable them); not yet device-verified in this repository. `fuxi-baseband-fw-mount.patch` attempts to union-mount `/private/var/ngpu/baseband-fw/standalone`; ABM firmware lookup needs the `Mav25` `Info.plist`/`Options.plist` in the addon. |
 
 ✅ works · ⚠️ works in part · ❌ does not work
 

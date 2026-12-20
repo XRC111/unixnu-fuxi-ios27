@@ -4,7 +4,6 @@
 
 #if defined(KERNEL)
 #include <pexpert/pexpert.h>
-#include <sys/systm.h>
 #else
 #include <stdio.h>
 #define kprintf printf

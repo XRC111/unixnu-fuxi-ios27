@@ -37,6 +37,7 @@ extern "C" void fuxi_sensor_probe(void);  // FuxiSensorProbe.cpp
 extern "C" void fuxi_sensors_start(void);  // fuxi_sensors.c (fuxi r351: the reference SSC manager; starts FuxiSensorsRpc)
 extern "C" void sheng_battery_probe(void);
 extern "C" void sheng_audio_probe(void);     // AudioProbe.cpp (iOS 17 fuxi port), after the DSP; audio=0 turns it off
+extern "C" void native_fuxi_modem_probe(void); // FuxiModemProbe.cpp: baseband bridge + GNSS, fuxi-modem=0 disables
 
 extern "C" {
 extern kern_return_t OSKextLoadKextWithIdentifier(const char *);
@@ -220,6 +221,15 @@ void native_hid_input_probe(void) {
     // fuxi_sensor_probe(); // round 214: off again (hangs on the first reverse-RPC reply, see round 212/213)
     sheng_battery_probe();
     sheng_audio_probe();
+    {
+        /* Baseband (bridge + GNSS): defaults ON; fuxi-modem=0 keeps it off. */
+        unsigned modemMode = 15;
+        if (!PE_parse_boot_argn("fuxi-modem", &modemMode, sizeof modemMode) || modemMode != 0) {
+            thread_t modemThread = THREAD_NULL;
+            if (kernel_thread_start([](void *, wait_result_t) { native_fuxi_modem_probe(); }, nullptr, &modemThread) == KERN_SUCCESS && modemThread)
+                thread_deallocate(modemThread);
+        }
+    }
     native_hid_load_status = OSKextLoadKextWithIdentifier("com.apple.iokit.IOHIDFamily");
     if (!native_hid_load_status)
         native_hid_matching_load_status = OSKext::loadKextWithIdentifier("com.apple.iokit.IOHIDEventDriver",

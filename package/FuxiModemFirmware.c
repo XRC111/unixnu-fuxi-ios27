@@ -27,6 +27,13 @@
 
 extern int native_ufs_part_find(const char *name, uint32_t *lun, uint64_t *first, uint64_t *blocks) __attribute__((weak_import));
 extern int native_ufs_part_read(uint32_t lun, uint64_t lba, uint32_t blocks, void *dst) __attribute__((weak_import));
+extern int native_ufs_part_ready(void) __attribute__((weak_import));
+
+int fuxi_adsp_fw_ready(void)
+{
+    return native_ufs_part_ready && native_ufs_part_ready();
+}
+
 // ---- the firmware partition ----
 struct partition {
     uint32_t lun;
@@ -46,10 +53,19 @@ static int partitionRead(void *context, uint64_t offset, void *to, size_t length
         const uint64_t lba = offset / 4096;
         const size_t within = (size_t)(offset % 4096);
         if (!within && length >= 4096) {
-            const uint32_t n = length / 4096 > 256 ? 256 : (uint32_t)(length / 4096);
-            if (!native_ufs_part_read(p->lun, p->first + lba, n, out)) return EIO;
-            out += (size_t)n * 4096; offset += (uint64_t)n * 4096; length -= (size_t)n * 4096;
-            continue;
+            /* fuxi 2026-12-08, ported from FuxiAdspFirmware.cpp (Stage 3H d243a19): stay within a single
+             * 16 KiB physical page (<= 4 blocks) so native_ufs_part_read never crosses non-contiguous
+             * page boundaries. */
+            const size_t pageRem = 16384u - ((uintptr_t)out & 16383u);
+            const uint32_t maxPageBlocks = (uint32_t)(pageRem / 4096u);
+            if (maxPageBlocks > 0) {
+                uint32_t n = (uint32_t)(length / 4096u);
+                if (n > maxPageBlocks) n = maxPageBlocks;
+                if (n > 4u) n = 4u;
+                if (!native_ufs_part_read(p->lun, p->first + lba, n, out)) return EIO;
+                out += (size_t)n * 4096; offset += (uint64_t)n * 4096; length -= (size_t)n * 4096;
+                continue;
+            }
         }
         if (p->cached != lba) {
             p->cached = UINT64_MAX;
@@ -57,7 +73,24 @@ static int partitionRead(void *context, uint64_t offset, void *to, size_t length
             p->cached = lba;
         }
         const size_t take = 4096 - within < length ? 4096 - within : length;
-        memcpy(out, p->block + within, take);
+        /* fuxi 2026-12-08, ported from AdspProbe.cpp (Stage 3H d243a19): a volatile, aligned copy instead of
+         * memcpy. The destination can be the modem's low metadata window, an IODeviceMemory mapping made
+         * write-combined (FuxiModemProbe.cpp mapLowMeta); memcpy into such a mapping hangs the calling thread
+         * on iOS 27 (the ADSP load stopped at "first read OK, memcpy" the same way), and Stage 7 v2 stopped
+         * right after "the low metadata window is 81480000", inside buildMetadata, whose hash copy lands at
+         * window + 148, unaligned. */
+        {
+            volatile uint8_t *dst8 = out;
+            const uint8_t *src8 = p->block + within;
+            size_t rem = take;
+            while (rem && (((uintptr_t)dst8 & 7u) || ((uintptr_t)src8 & 7u))) { *dst8++ = *src8++; --rem; }
+            volatile uint64_t *dst64 = (volatile uint64_t *)dst8;
+            const uint64_t *src64 = (const uint64_t *)src8;
+            while (rem >= 8) { *dst64++ = *src64++; rem -= 8; }
+            dst8 = (volatile uint8_t *)dst64;
+            src8 = (const uint8_t *)src64;
+            while (rem--) *dst8++ = *src8++;
+        }
         out += take; offset += take; length -= take;
     }
     return 0;
@@ -145,7 +178,7 @@ int fuxi_adsp_fw_read_slot(const char *slot, const char *name, uint64_t *size, v
     else if (headers.size < 52 || headers.size > 64 * 1024) rc = EFTYPE;
     uint8_t *bytes = rc ? NULL : IOMallocData(headers.size);
     if (!rc && fat_read(v, &headers, 0, bytes, headers.size)) rc = EIO;
-    if (!rc && gnss_mdt_split(&m->split, bytes, headers.size)) rc = EFTYPE;
+    if (!rc && qcom_mdt_split(&m->split, bytes, headers.size)) rc = EFTYPE;
     if (bytes) IOFreeData(bytes, headers.size);
     /* The .mdt file itself: the header part followed by the hash segment. The secure world
      * authenticates the metadata out of this file, not out of the joined image. A firmware without
@@ -176,7 +209,7 @@ int fuxi_adsp_fw_read_slot(const char *slot, const char *name, uint64_t *size, v
         return ENOMEM;
     }
     struct slot_read reader = {v, m};
-    if (gnss_mdt_split_read(&m->split, pieceReadIn, &reader, 0, joined, total)) {
+    if (qcom_mdt_split_read(&m->split, pieceReadIn, &reader, 0, joined, total)) {
         IOFreeData(joined, total);
         IOFreeType(m, struct modem_image);
         IOFreeType(p, struct partition);
@@ -224,7 +257,7 @@ static int openModem(const char *name, struct modem_image **image, uint64_t *siz
     else if (headers.size < 52 || headers.size > 64 * 1024) rc = EFTYPE;
     uint8_t *bytes = rc ? NULL : IOMallocData(headers.size);
     if (!rc && fat_read(gVolume, &headers, 0, bytes, headers.size)) rc = EIO;
-    if (!rc && gnss_mdt_split(&m->split, bytes, headers.size)) rc = EFTYPE;
+    if (!rc && qcom_mdt_split(&m->split, bytes, headers.size)) rc = EFTYPE;
     if (bytes) IOFreeData(bytes, headers.size);
     /* The .mdt file itself: the header part followed by the hash segment. The secure world
      * authenticates the metadata out of this file, not out of the joined image. A firmware without
@@ -281,7 +314,7 @@ int fuxi_adsp_fw_open(const char *path, void **handle, uint64_t *size)
 int fuxi_adsp_fw_read(void *handle, uint64_t offset, void *to, size_t length)
 {
     struct fuxi_adsp_fw *fw = handle;
-    if (fw->modem) return gnss_mdt_split_read(&fw->modem->split, pieceRead, fw->modem, offset, to, length) ? EIO : 0;
+    if (fw->modem) return qcom_mdt_split_read(&fw->modem->split, pieceRead, fw->modem, offset, to, length) ? EIO : 0;
     vfs_context_t ctx = vfs_context_kernel();
     uint8_t *out = (uint8_t *)to;
     while (length) {
@@ -321,3 +354,99 @@ void fuxi_adsp_fw_close(void *handle)
     if (fw->vnode) vnode_close(fw->vnode, FREAD, vfs_context_kernel());
     IOFreeType(fw, struct fuxi_adsp_fw);
 }
+
+/* Lists a directory of one named slot's volume, read only. "modem_a" and "modem_b" are the two
+ * slots; the volume is mounted for the call and released after it, so the caller can see what each
+ * slot holds rather than the one the default path picks. The caller drives it: entry = 0 for the
+ * first entry, and the directory ends when the call returns an entry whose name is empty. */
+/* The identity of one named partition: its LUN, the first block it starts at and how many blocks
+ * it has. Two partitions that are the same region have the same three numbers, so this is what
+ * tells two slots apart from one partition seen twice. */
+int fuxi_adsp_fw_slot_info(const char *slot, uint32_t *lun, uint64_t *first, uint64_t *blocks)
+{
+    if (!lun || !first || !blocks) return EINVAL;
+    if (!native_ufs_part_find) return ENXIO;
+    return native_ufs_part_find(slot, lun, first, blocks) ? 0 : ENOENT;
+}
+
+int fuxi_adsp_fw_list_slot(const char *slot, const char *path, unsigned index, char *name, size_t name_length,
+                            uint64_t *size, int *is_directory)
+{
+    if (!name || !name_length) return EINVAL;
+    name[0] = 0;
+    if (size) *size = 0;
+    if (is_directory) *is_directory = 0;
+    struct partition *p = NULL;
+    FatVolume *v = volumeOf(slot, &p);
+    if (!v) return ENXIO;
+    FatFile directory;
+    const int found = fat_open(v, path && *path ? path : "/", &directory);
+    if (found) {
+        IOFreeType(p, struct partition);
+        IOFreeType(v, FatVolume);
+        return found == FatNotFound ? ENOENT : EIO;
+    }
+    FatEntry entry;
+    const int rc = fat_list(v, &directory, index, &entry);
+    if (!rc) {
+        strlcpy(name, entry.name, name_length);
+        if (size) *size = entry.size;
+        if (is_directory) *is_directory = entry.directory;
+    }
+    IOFreeType(p, struct partition);
+    IOFreeType(v, FatVolume);
+    return rc;
+}
+
+int fuxi_adsp_fw_list(const char *path, unsigned index, char *name, size_t name_length, uint64_t *size,
+                      int *is_directory)
+{
+    if (!name || !name_length) return EINVAL;
+    name[0] = 0;
+    if (size) *size = 0;
+    if (is_directory) *is_directory = 0;
+    const int rc = mountPartition();
+    if (rc) return rc;
+    FatFile directory;
+    const int found = fat_open(gVolume, path && *path ? path : "/", &directory);
+    if (found) return found == FatNotFound ? ENOENT : EIO;
+    if (!directory.directory) return ENOTDIR;
+    FatEntry entry;
+    const int listed = fat_list(gVolume, &directory, index, &entry);
+    if (listed) return EIO;
+    if (!entry.name[0]) return 0;  /* the directory ended */
+    const size_t length = strlen(entry.name);
+    if (length + 1 > name_length) return ENAMETOOLONG;
+    memcpy(name, entry.name, length + 1);
+    if (size) *size = entry.size;
+    if (is_directory) *is_directory = entry.directory;
+    return 0;
+}
+
+/* Reads a plain file out of the firmware partition, whole, read only. The path is inside the volume, as for
+   the listing above ("image/modemr.jsn"). The caller frees the buffer with the size it is given.
+ *
+ * The split images have their own reader, because they are a set of pieces with a header; a file that is
+   one file, like the service registry's own tables, is read here. */
+int fuxi_adsp_fw_read_file(const char *path, uint64_t *size, void **out)
+{
+    if (!path || !size || !out) return EINVAL;
+    *size = 0;
+    *out = NULL;
+    const int rc = mountPartition();
+    if (rc) return rc;
+    FatFile file;
+    const int found = fat_open(gVolume, path && *path ? path : "/", &file);
+    if (found) return found == FatNotFound ? ENOENT : EIO;
+    if (file.directory) return EISDIR;
+    uint8_t *bytes = IOMallocData(file.size);
+    if (!bytes) return ENOMEM;
+    if (fat_read(gVolume, &file, 0, bytes, file.size)) {
+        IOFreeData(bytes, file.size);
+        return EIO;
+    }
+    *size = file.size;
+    *out = bytes;
+    return 0;
+}
+

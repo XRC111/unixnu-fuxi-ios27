@@ -134,6 +134,11 @@ text_fixups = [
   # unconditional b +0x44 (11000014) so SpringBoard skips Apple Exclave/SIL indicator-name
   # validation instead of raising CASecureIndicatorLayerInvalidName.
   "dyld_shared_cache_arm64e.01,416f058,21020054,11000014",
+  # Baseband: CommCenter 24A446 baseband/data iRat timing and Internet PDP postponement gates (fuxi baseband port).
+  "CommCenter,8e1dc,68040034,1f2003d5",
+  "CommCenter,c8c63c,20040054,1f2003d5",
+  "CommCenter,93504,80000034,04000014",
+  "CommCenter,96390,80000034,04000014",
 ]
 kernel_args = [
   "debug=0x14e",
@@ -258,6 +263,19 @@ model = "V57AP"
 # merged from Mrioosts/UniXNU-fuxi (e27f9ab): lay out 1080x2400 @3x (360x800 pt) as the iPhone 375x812 pt (2436) geometry instead of
 # V57AP's 402x874 pt (2622), so the status bar, widgets and SpringBoard are not squeezed; scanout stays 1:1.
 "artwork-device-subtype" = 2436
+
+# fuxi baseband: launchd selects the cellular CommCenter job only when /baseband is in the ADT.
+# Values from Apple's 24A446 V57AP DeviceTree; /product baseband-chipset lives in profile.toml.
+[adt.baseband.string]
+device_type = "baseband"
+compatible = "baseband,n41"
+
+[adt.baseband.u32]
+class = 3
+"default-options" = 4
+
+[adt.baseband.bytes]
+config = "fa000000f401000000000000e8030000640000006400000000000000000000000000000064000000"
 
 [adt.buttons.string]
 compatible = "buttons"
