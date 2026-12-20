@@ -23,8 +23,11 @@ extern "C" {
 #include "FuxiTouchBoard.h"
 #include "QcomRpmh.h"
 #include "SmmuBypass.h"
+#include "FuxiTapToWakeCore.h"
 }
 #include "AppsSmmuLock.h"
+
+extern "C" void fuxi_hid_send_wake_pulse(void);
 
 // NativeHidInput reads 12 slots and normalizes x from 0..30480 and y from 0..20320 to 0..32767.
 constexpr unsigned kPublishSlots = 12;
@@ -172,6 +175,22 @@ void mark(const Session &s, unsigned step) {native_touch_step = step; rows(s);}
 
 extern "C" void fuxi_cpufreq_touch_wake(void) __attribute__((weak_import));
 extern "C" void fuxi_gpu_touch_wake(void) __attribute__((weak_import));
+static fuxi_ttw_state_t gTtw;
+static volatile uint32_t gTtwLock = 0;
+
+static uint64_t ttwNowNs() {
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    return ns;
+}
+static void ttwSpinLock() {
+    while (__atomic_exchange_n(&gTtwLock, 1u, __ATOMIC_ACQUIRE)) {
+        __asm__ volatile("yield" ::: "memory");
+    }
+}
+static void ttwSpinUnlock() {
+    __atomic_store_n(&gTtwLock, 0u, __ATOMIC_RELEASE);
+}
 static inline void fuxiTouchWakeGovernors(void) {
     static uint64_t lastWakeAbs = 0, minGapAbs = 0;
     if (!minGapAbs) nanoseconds_to_absolutetime(30000000ull, &minGapAbs);
@@ -657,7 +676,19 @@ static bool drain(Session &s) {
                 native_touch_contacts = n;
                 if (n) {native_touch_last_x = pts[0].x; native_touch_last_y = pts[0].y;}
                 native_touch_frames = native_touch_frames + 1;
-                publish(s, n, pts);
+                ttwSpinLock();
+                const fuxi_ttw_action_t ttwAct = fuxi_ttw_on_touch(&gTtw, prevContacts, n, ttwNowNs());
+                const uint32_t wakeCount = gTtw.wake_pulses;
+                ttwSpinUnlock();
+                if (ttwAct == FUXI_TTW_PASS_THROUGH) {
+                    publish(s, n, pts);
+                } else if (ttwAct == FUXI_TTW_WAKE) {
+                    printf("[fuxi-touch] tap-to-wake #%u at raw=(%d,%d)\n",
+                           wakeCount, native_touch_last_x, native_touch_last_y);
+                    if (&fuxi_cpufreq_touch_wake) fuxi_cpufreq_touch_wake();
+                    if (&fuxi_gpu_touch_wake) fuxi_gpu_touch_wake();
+                    fuxi_hid_send_wake_pulse();
+                }
                 if ((n != prevContacts) && (s.loggedEvents < 16 || (n >= 2 && s.loggedEvents < 32))) {
                     ++s.loggedEvents;
                     printf("[fuxi-touch] contact n=%u id0=%d raw=(%d,%d) px=(%d,%d) hid=%u irq=%u multi=%u/%u/%u edge=%u/%u/%u\n",
@@ -686,7 +717,9 @@ static void touchThread(void *, wait_result_t) {
     if (!s) {fail(0, -12); return;}
     bzero(static_cast<void *>(s), sizeof *s);
     s->idRc = s->resetRc = s->senseRc = 99;
-    unsigned stage = native_touch_stage_req, hz = FTB_SPI_HZ, power = 1, tcs = 2, mapFlags = 0;
+    unsigned stage = native_touch_stage_req, hz = FTB_SPI_HZ, power = 1, tcs = 2, mapFlags = 0, ttwEnabled = 1;
+    PE_parse_boot_argn("tap-to-wake", &ttwEnabled, sizeof ttwEnabled);
+    fuxi_ttw_init(&gTtw, ttwEnabled != 0 ? 1u : 0u);
     PE_parse_boot_argn("fuxi-touch-hz", &hz, sizeof hz);
     if (hz < 100000 || hz > FTB_SPI_HZ) hz = FTB_SPI_HZ;
     PE_parse_boot_argn("fuxi-touch-power", &power, sizeof power);
@@ -746,7 +779,7 @@ static void touchThread(void *, wait_result_t) {
                 else if (thread_block(THREAD_CONTINUE_NULL) == THREAD_TIMED_OUT) {++s->idleWakes; timedOut = true;}
                 seen = gTouchIrqEvents;
                 if (!lineLow(*s)) {
-                    if (timedOut && native_touch_contacts) {
+                    if (timedOut && native_touch_contacts && !__atomic_load_n(&gTtw.asleep, __ATOMIC_ACQUIRE)) {
                         fts_point pts[FTS_SLOTS];
                         const unsigned n = fts_touch_contacts(&s->core, pts, FTS_SLOTS);
                         if (n) publish(*s, n, pts);
@@ -762,6 +795,12 @@ static void touchThread(void *, wait_result_t) {
         }
     } while (0);
     report(*s);
+}
+
+extern "C" void fuxi_touch_display_power(bool on) {
+    ttwSpinLock();
+    fuxi_ttw_on_display_power(&gTtw, on ? 1u : 0u, ttwNowNs(), native_touch_contacts);
+    ttwSpinUnlock();
 }
 
 extern "C" void fuxi_touch_sleep_quiesce(void) {
