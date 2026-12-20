@@ -2,12 +2,14 @@
 """Build NativeAdrenoMetal (Turnip Darwin + metal2vulkan) GPU addon and owner trust bundle for fuxi iOS 27.
 
 Reuses UniXNU/scripts/build-boot-runtime.py's exact plugin build, addon packaging, and codesign
-CDHash verification without requiring a decrypted OS DMG mount.
+CDHash verification. With --appsync it also mounts the OS DMG to build the UniXNU AppSync adapter
+(installd / MobileInstallationHelperService / SpringBoard hooks) and the built-in FuxiInstaller.app.
 """
 import argparse
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -858,6 +860,59 @@ __attribute__((constructor)) static void fuxiStatusBarLayout(void) {
     return source
 
 
+APPSYNC_OS_ASSETS = (
+    ('usr/libexec/installd', False),
+    ('System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/'
+     'com.apple.MobileInstallationHelperService.xpc', True),
+    ('System/Library/CoreServices/SpringBoard.app', True),
+)
+APPSYNC_REQUIRED_FILES = (
+    'usr/libexec/installd',
+    'System/Library/PrivateFrameworks/MobileInstallation.framework/XPCServices/'
+    'com.apple.MobileInstallationHelperService.xpc/com.apple.MobileInstallationHelperService',
+    'System/Library/CoreServices/SpringBoard.app/SpringBoard',
+)
+
+
+def ensure_os_appsync_root(unixnu, device, os_profile, dest, keep_dmg, mod, work):
+    if all((dest / rel).is_file() for rel in APPSYNC_REQUIRED_FILES):
+        return dest
+    sys.path.insert(0, str(unixnu / 'scripts'))
+    from unixnu.cli import parser as cli_parser
+    from unixnu.config import Context
+    from unixnu.ipsw import Ipsw
+
+    cli = cli_parser().parse_args(['build', 'kernel', '--os', os_profile, '-D', str(device)])
+    ctx = Context(cli)
+    os_dmg = Ipsw(ctx).disk_image('OS')
+    aea = os_dmg.with_suffix(os_dmg.suffix + '.aea')
+    if aea.is_file() and aea.with_suffix(aea.suffix + '.json').is_file():
+        aea.unlink()
+    try:
+        mount_work = work / 'os-appsync-mount'
+        mount_work.mkdir(parents=True, exist_ok=True)
+        with mod.os_mount(os_dmg, mount_work) as mount:
+            for rel, is_dir in APPSYNC_OS_ASSETS:
+                src = mount / rel
+                dst = dest / rel
+                if is_dir:
+                    if not src.is_dir():
+                        raise SystemExit(f'Missing {rel} in mounted OS image {mount}')
+                    if dst.exists():
+                        shutil.rmtree(dst)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copytree(src, dst)
+                else:
+                    if not src.is_file():
+                        raise SystemExit(f'Missing {rel} in mounted OS image {mount}')
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, dst)
+    finally:
+        if not keep_dmg and os_dmg.is_file():
+            os_dmg.unlink()
+    return dest
+
+
 def ensure_os_launchd_plist(unixnu, device, os_profile, dest, keep_dmg, mod, work):
     if dest.is_file():
         return dest
@@ -895,9 +950,11 @@ def main():
     parser.add_argument('--output-trust', type=Path, required=True, help='Output owner trust bundle path')
     parser.add_argument('--target', choices=('ios27', 'ios', 'macos27'), default='ios27')
     parser.add_argument('--wifi', action='store_true', help='Bundle signed unixnu-wpa_supplicant, WCN7850 firmware, and merged launchd cache')
-    parser.add_argument('--os', default='ios-27.0.1-24A446-v57ap', help='OS profile name for launchd.plist extraction when --wifi is set')
+    parser.add_argument('--appsync', action='store_true', help='Bundle the UniXNU AppSync adapter for unsigned IPAs and the built-in FuxiInstaller.app under applications/')
+    parser.add_argument('--os', default='ios-27.0.1-24A446-v57ap', help='OS profile name for OS asset extraction (--wifi / --appsync)')
     parser.add_argument('--os-launchd-plist', type=Path, default=None, help='Cached original System/Library/xpc/launchd.plist path')
-    parser.add_argument('--keep-dmg', action='store_true', help='Keep downloaded OS DMG after extracting launchd.plist')
+    parser.add_argument('--os-appsync-root', type=Path, default=None, help='Cached original OS asset root for AppSync (installd, helper, SpringBoard)')
+    parser.add_argument('--keep-dmg', action='store_true', help='Keep downloaded OS DMG after extracting OS assets')
     args = parser.parse_args()
 
     device = Path(__file__).resolve().parents[1]
@@ -997,8 +1054,16 @@ def main():
             path.write_text(original)
     wifi_report = None
     wifi_cache_report = None
+    appsync_report = None
+    installer_report = None
+    need_appsync = args.appsync and args.target != 'macos27'
     with tempfile.TemporaryDirectory(prefix='fuxi-gpu-addon-', dir=out_addon.parent) as td:
         work = Path(td)
+        appsync_os_root = None
+        if need_appsync:
+            appsync_os_root = (args.os_appsync_root.expanduser().resolve()
+                               if args.os_appsync_root else (work / 'os-appsync'))
+            ensure_os_appsync_root(unixnu, device, args.os, appsync_os_root, args.keep_dmg, mod, work)
         candidate_addon = work / 'gpuaddon.bin'
         subprocess.run(
             [sys.executable, str(unixnu / 'scripts/make-gpu-addon.py'), '--publish', '--no-daemon', str(candidate_addon)],
@@ -1040,7 +1105,49 @@ def main():
                 check=True,
             )
             candidate_addon = combined_addon
-        hashes = mod.addon_hashes(candidate_addon, work / 'addon')
+        system_executables = {}
+        if need_appsync:
+            appsync_dir = work / 'appsync'
+            subprocess.run(
+                [sys.executable, str(device / 'scripts/build-appsync.py'),
+                 '--unixnu', str(unixnu), '--os-root', str(appsync_os_root), '--output', str(appsync_dir)],
+                cwd=device,
+                check=True,
+            )
+            appsync_report = json.loads((appsync_dir / 'report.json').read_text())
+            appsync_dirs = []
+            for prefix, relative in appsync_report['directories'].items():
+                appsync_dirs += [prefix, str(appsync_dir / relative)]
+            appsync_addon = work / 'gpuaddon-appsync.bin'
+            subprocess.run(
+                [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                 str(candidate_addon), str(appsync_addon), *appsync_dirs],
+                cwd=unixnu,
+                check=True,
+            )
+            system_executables.update(appsync_report.get('system_executables', {}))
+            candidate_addon = appsync_addon
+
+            installer_out = work / 'installer'
+            subprocess.run(
+                [sys.executable, str(device / 'scripts/build-fuxi-installer-app.py'),
+                 '--output', str(installer_out)],
+                cwd=device,
+                check=True,
+            )
+            installer_report = json.loads((installer_out / 'report.json').read_text())
+            installer_stage = work / 'installer-stage'
+            installer_stage.mkdir()
+            shutil.move(str(installer_out / 'FuxiInstaller.app'), str(installer_stage / 'FuxiInstaller.app'))
+            installer_addon = work / 'gpuaddon-installer.bin'
+            subprocess.run(
+                [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                 str(candidate_addon), str(installer_addon), 'applications', str(installer_stage)],
+                cwd=unixnu,
+                check=True,
+            )
+            candidate_addon = installer_addon
+        hashes = mod.addon_hashes(candidate_addon, work / 'addon', system_executables=system_executables or None)
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
         candidate_trust = work / 'owner-trust.bundle'
@@ -1064,8 +1171,13 @@ def main():
         report['wifi'] = wifi_report
     if wifi_cache_report is not None:
         report['wifi_launchd_cache'] = wifi_cache_report
+    if appsync_report is not None:
+        report['appsync'] = appsync_report
+    if installer_report is not None:
+        report['installer_app'] = installer_report
     out_addon.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
-    print(f'PASS: fuxi GPU+WiFi addon ({out_addon.stat().st_size} bytes) + owner trust ({len(hashes)} CDHashes)')
+    layers = 'GPU+WiFi' + ('+AppSync+InstallerApp' if appsync_report is not None else '')
+    print(f'PASS: fuxi {layers} addon ({out_addon.stat().st_size} bytes) + owner trust ({len(hashes)} CDHashes)')
 
 
 if __name__ == '__main__':

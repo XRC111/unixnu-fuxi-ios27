@@ -162,6 +162,13 @@ jobs:
         with:
           path: UniXNU/build/adreno-metal-bridge/ios27
           key: m2v-bridge-ios27-${{ hashFiles('UniXNU/scripts/data/gpu-metal-vulkan-inputs.json', 'UniXNU/drivers/AdrenoMetal/bridge/*.rs', 'UniXNU/drivers/AdrenoMetal/bridge/patches/*.patch', 'UniXNU/drivers/AdrenoMetal/shaders/*.ll', 'UniXNU/scripts/build-adreno-metal-bridge.py') }}
+      - name: restore appsync signer cache
+        id: appsync-cache
+        if: ${{ !inputs.root_image_only }}
+        uses: actions/cache/restore@v4
+        with:
+          path: UniXNU/.cache/appsync-signer
+          key: appsync-signer-${{ hashFiles('UniXNU/scripts/appsync/signer.py', 'UniXNU/scripts/appsync/signer-sources.json', 'UniXNU/scripts/appsync/ldid-library.cpp', 'UniXNU/scripts/appsync/ldid-adhoc.patch') }}
       - name: gpu addon and owner trust
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
@@ -171,7 +178,14 @@ jobs:
             --apple-trust "$RUNNER_TEMP/apple-trust.bundle" \
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
-            --target ios27
+            --target ios27 \
+            --appsync
+      - name: save appsync signer cache
+        if: success() && !inputs.root_image_only && steps.appsync-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: UniXNU/.cache/appsync-signer
+          key: ${{ steps.appsync-cache.outputs.cache-primary-key }}
       - name: check rust metal bridge output
         id: bridge-output
         if: always() && !inputs.root_image_only && steps.bridge-cache.outputs.cache-hit != 'true'

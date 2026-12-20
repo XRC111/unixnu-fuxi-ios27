@@ -13,7 +13,7 @@
 
 ## Recent updates · baseband merge and upstream sync
 
-This branch merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC); baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them), `kernel_args` stays at 997 bytes, and baseband is not yet device-verified here. It also merges upstream Kerfand updates: usable RAM on 12 GB units expanded from 8.0 GiB to 10.51 GiB, 120Hz perf and shader-cache check, platform sleep, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness; the [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
+This branch merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC); baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them), `kernel_args` stays at 997 bytes, and baseband is not yet device-verified here. It also adds the built-in **Fuxi Installer** (`FuxiInstaller.app`) and the UniXNU AppSync adapter: any IPA, signed or unsigned, can be previewed and installed with one tap like an Android package installer. It also merges upstream Kerfand updates: usable RAM on 12 GB units expanded from 8.0 GiB to 10.51 GiB, 120Hz perf and shader-cache check, platform sleep, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness; the [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
 
 | Area | Changes |
 | --- | --- |
@@ -22,7 +22,18 @@ This branch merges the experimental iOS 27 baseband port from `yigezhong011-ops`
 | Positioning (GPS) | The QMI LOC client and `FuxiGnss` service are folded into the new `fuxi_modem.c` / `FuxiModemProbe.cpp`: `STANDALONE` mode, UTC injection and 1 Hz position/satellite reports; `FuxiGnss` feeds `locationd` via `fuxi-sensord` and `CoreLocation`, and `locationd` disables automatic cohort merging to avoid the FPAC crash. |
 | Wireless, flashlight and system apps | Fixed Bluetooth inquiry/BLE coexistence scheduling to raise discovery counts; the flashlight works end to end from the Lock Screen and Control Center; the Files app crash from bindfs `FINode(/)` resolution is fixed by `fuxi-union-one-volume.patch`; auto-brightness uses ALS metadata and forwards `DisplayBrightness` notifications. |
 | Memory, performance and charging (upstream sync) | `owned_memory_size` becomes `0x280000000` with window-memory / 1 GiB excluded-range patches, expanding 12 GB units to 10.51 GiB usable RAM; 120Hz performance policy and shader-cache check, platform sleep, clock and charging-curve changes, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches; GNSS now stops while the screen is off and logs less often. |
-| Build and CI | `build-fuxi-touch-hid-27.py` compiles the full baseband archive into `libFuxiTouchHid.a`; the `package` workflow applies `upstream-patches/` first, extends UniXNU `devicetree.py` to emit the `baseband` node, re-pins DarwinBoot `f4fda813` / RamBlock `847e7207` after fetch, then packages `images-ios-27.0.1-24A446-v57ap`. |
+| App installer (FuxiInstaller) | Merges the UniXNU AppSync adapter (`fuxi-appsync-user-trust.patch`, `fuxi-appsync-runtime.patch`, `scripts/build-appsync.py`): injects `UniXNUAppSync.dylib` into `installd` / `MobileInstallationHelperService` / `SpringBoard`, enables native ad-hoc signing for unsigned, fakesigned or expired IPAs with on-device `ldid` code/resource-signature repair, and trusts their CDHash for the boot through kernel `appsync_trust_user_code`. Adds the built-in `FuxiInstaller.app` (`installer/FuxiInstaller.m`): document picker, open-in from Files, local IPA list and installed-app management; shows icon/version/architectures/signature/encryption/permissions and installs with one tap through `LSApplicationWorkspace`, then opens the app. Like baseband, `appsync` defaults ON in code (`appsync=0` disables). |
+| Build and CI | `build-fuxi-touch-hid-27.py` compiles the full baseband archive into `libFuxiTouchHid.a`; the `package` workflow applies `upstream-patches/` first, extends UniXNU `devicetree.py` to emit the `baseband` node, re-pins DarwinBoot `f4fda813` / RamBlock `847e7207` after fetch, then packages `images-ios-27.0.1-24A446-v57ap`. The GPU addon step passes `--appsync`: it extracts the 24A446 `installd` / helper / `SpringBoard` from the OS DMG to build AppSync and adds `applications/FuxiInstaller.app` to the addon (mounted over `/Applications`). |
+
+### App installer (FuxiInstaller)
+
+The Home Screen shows a **Fuxi 安装器** icon (the addon's `applications/FuxiInstaller.app` is union-mounted over `/Applications`). Open it to:
+
+- Tap **选择 IPA** in the top-right (or the button on the page), share an IPA from Files to Fuxi Installer, or drop IPAs into Files → On My iPhone → Fuxi 安装器; the list refreshes automatically.
+- The preview page shows the icon, name, bundle ID, version, size, minimum OS, CPU architectures, signature status (unsigned / partial / complete), FairPlay encryption state, and the Info.plist privacy permissions and background modes.
+- **一键安装** hands the package to `LSApplicationWorkspace` / `MobileInstallation`; AppSync inside `installd` ad-hoc signs unsigned or damaged bundles on device (valid signatures are left untouched) and `SpringBoard` accepts their trust state. **打开应用** launches the app after installation.
+- The **已安装** tab lists user apps (icon, name, version, bundle ID): tap to open, swipe left to uninstall.
+- Disable AppSync with boot-arg `appsync=0` (currently ON by default; `kernel_args` stays at 997 bytes). A decrypted App Store IPA installs without re-signing; FairPlay-encrypted apps still need to be decrypted first.
 
 For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For Apple USB, replace that argument with `usb=1` and rebuild the payload and boot image. Apple USB disables serial screenshots, touch commands and remote reboot.
 
@@ -53,6 +64,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | Sensors | ✅ | Auto-rotation, compass, and auto-brightness work. |
 | Hardware video decoding | ✅ | Hardware-accelerated video playback works. |
 | Apple ID, App Store and APNs | ✅ | Apple ID sign-in, App Store downloads, app unpacking and push notifications work. |
+| App installer | ⚠️ | Built-in Fuxi Installer + AppSync merged and wired into the build; previews and installs unsigned/enterprise/decrypted IPAs, opens and uninstalls user apps; not yet device-verified |
 | Wi-Fi | ✅ | Normal internet usage, connected to 5G Wi-Fi: 972.80 Mbps download, 60.25 Mbps upload. |
 | USB | ✅ | Serial mode supports logging, rebooting, screenshots and simulated touch input. Apple USB mode connects to 3uTools. |
 | CPU | ✅ |  |

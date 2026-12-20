@@ -13,7 +13,7 @@
 
 ## 近期更新 · 基带并入与上游同步
 
-并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。同时合并 Kerfand 上游更新：12GB 机型可用内存由 8.0 GiB 扩到 10.51 GiB、120Hz 性能与着色器缓存检查、平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
+并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。新增内置 **Fuxi 安装器**（`FuxiInstaller.app`）与 UniXNU AppSync 适配：无论 IPA 是否签名，都可像安卓应用安装器一样预览并一键安装。同时合并 Kerfand 上游更新：12GB 机型可用内存由 8.0 GiB 扩到 10.51 GiB、120Hz 性能与着色器缓存检查、平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
 
 | 模块 | 变化 |
 | --- | --- |
@@ -22,7 +22,18 @@
 | 定位（GPS） | 原 GNSS QMI LOC 客户端与 `FuxiGnss` 服务移植到新的 `fuxi_modem.c` / `FuxiModemProbe.cpp`：以 `STANDALONE` 模式注入 UTC 时间并以 1 Hz 上报位置/卫星；`FuxiGnss` 经 `fuxi-sensord` 通过 `CoreLocation` 喂给 `locationd`，`locationd` 禁用自动 Cohort 合并以避开 FPAC 崩溃。 |
 | 无线、手电筒与系统应用 | 修复蓝牙经典查询与 BLE 共存调度后扫描数量提升；手电筒从锁屏/控制中心 UI 到硬件全链路点亮；文件 App 由 `fuxi-union-one-volume.patch` 修复 bindfs 卷 `FINode(/)` 解析；自动亮度接入 ALS 元数据与 `DisplayBrightness` 通知转发。 |
 | 内存、性能与充电（上游同步） | `owned_memory_size` 改为 `0x280000000` 并加入 window-memory / 1 GiB 排除区补丁，把 12GB 机型可用内存扩到 10.51 GiB；120Hz 性能策略与着色器缓存检查、平台睡眠、时钟与充电曲线调整、67W MiPPS 快充，以及 QcomDwc3 UCSI / ArmCpu platform-sleep 驱动补丁；GNSS 随亮灭屏启停并降低日志频率。 |
-| 构建与 CI | `build-fuxi-touch-hid-27.py` 将完整基带对象编进 `libFuxiTouchHid.a`；`package` 工作流先应用 `upstream-patches/`，再给 UniXNU `devicetree.py` 加上 `baseband` 节点输出，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并打包 `images-ios-27.0.1-24A446-v57ap`。 |
+| 应用安装器（FuxiInstaller） | 合并 UniXNU AppSync 适配（`fuxi-appsync-user-trust.patch`、`fuxi-appsync-runtime.patch`、`scripts/build-appsync.py`）：在 `installd` / `MobileInstallationHelperService` / `SpringBoard` 注入 `UniXNUAppSync.dylib`，对未签名/伪签名/过期 IPA 启用原生 ad-hoc 签名并用机内 `ldid` 修复代码与资源签名；内核 `appsync_trust_user_code` 动态信任其 CDHash。新增内置 `FuxiInstaller.app`（`installer/FuxiInstaller.m`）：支持文件选择器、从「文件」App 共享打开、本地 IPA 列表和已安装应用管理，显示图标/版本/架构/签名/加密状态与声明权限，一键调用 `LSApplicationWorkspace` 安装并打开应用。 `appsync` 与基带一样在代码中默认开启（`appsync=0` 关闭）。 |
+| 构建与 CI | `build-fuxi-touch-hid-27.py` 将完整基带对象编进 `libFuxiTouchHid.a`；`package` 工作流先应用 `upstream-patches/`，再给 UniXNU `devicetree.py` 加上 `baseband` 节点输出，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并打包 `images-ios-27.0.1-24A446-v57ap`。GPU addon 步骤传入 `--appsync`：从 OS DMG 提取 24A446 `installd` / helper / `SpringBoard` 构建 AppSync，并把 `applications/FuxiInstaller.app` 一并写入 addon（挂载到 `/Applications`）。 |
+
+### 应用安装器（FuxiInstaller）
+
+桌面会出现「Fuxi 安装器」图标（从 GPU addon 的 `applications/FuxiInstaller.app` union 挂载到 `/Applications`）。打开后：
+
+- 点右上角「选择 IPA」或页面上的「选择 IPA 文件」，也可在「文件」App 中长按 IPA → 共享 → Fuxi 安装器，或在「文件」App 的「我的 iPhone → Fuxi 安装器」里直接放入 IPA，列表会自动出现。
+- 预览页显示应用图标、名称、Bundle ID、版本、大小、最低系统、CPU 架构、签名状态（未签名 / 只有签名段 / 完整签名）、FairPlay 加密状态，以及 Info.plist 声明的隐私权限与后台模式。
+- 点「一键安装」后交给系统 `LSApplicationWorkspace` / `MobileInstallation` 安装；AppSync 在 `installd` 内对未签名或签名损坏的包自动 ad-hoc 重签（已有有效签名不重写），并让 `SpringBoard` 放行其信任状态。安装完成后可直接「打开应用」。
+- 「已安装」页列出用户应用（图标、名称、版本、Bundle ID），点按打开，左滑可卸载。
+- 关闭 AppSync：使用 `appsync=0` 启动参数（当前默认开启，`kernel_args` 仍为 997 字节）；未加密但已脱壳的 App Store IPA 无需重签即可安装，FairPlay 加密的应用仍需先脱壳。
 
 串口调试默认使用 [board.toml](board.toml) 中的 `qcom-usb-debug=1`。要使用 Apple USB，请将该参数替换为 `usb=1`，再重新打包载荷和启动镜像。Apple USB 模式下无法通过串口截图、模拟触摸或远程重启。
 
@@ -53,6 +64,7 @@
 | 传感器 | ✅ | 工作正常、自动旋转、指南针可用、自动亮度 |
 | 视频硬解 | ✅ | 工作正常、播放视频 |
 | Apple id和App store及APNs消息推送 | ✅ | 工作正常、Apple id登录、App store安装应用、应用脱壳、消息推送 |
+| 应用安装器 | ⚠️ | 内置「Fuxi 安装器」+ AppSync 已并入并完成构建接入；支持未签名/企业证书/已脱壳 IPA 预览与一键安装、已安装应用打开/卸载，尚未真机验证 |
 | Wi-Fi | ✅ | 正常上网、连接5G Wifi、下载972.80Mbps、上传60.25Mbps |
 | USB | ✅ | 工作正常、串口:日志、重启、截图、触摸 AppleUSB:连接爱思助手 |
 | CPU | ✅ |  |
