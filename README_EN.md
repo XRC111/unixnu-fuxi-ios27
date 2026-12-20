@@ -11,15 +11,17 @@
 | [Kerfand/NativeMetal (branch `fuxi-ios27`)](https://github.com/Kerfand/NativeMetal/tree/fuxi-ios27) | iOS 27 port of the GPU driver |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support, pinned in [feeds.toml](feeds.toml) |
 
-## Recent updates · rounds 605–620
+## Recent updates · round 621 (baseband merge)
 
-Round 620 brings up the GPS chain: SM8550 MPSS/GNSS is started, QMI LOC publishes `FuxiGnss`, and `fuxi-sensord` feeds `locationd` through `CoreLocation`; it also fixes the `locationd` Cohort FPAC crash behind the App Store blank screen. Rounds 572–598 fixed Bluetooth discovery/coexistence, the flashlight UI-to-hardware path, the Files app crash and auto-brightness. The [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
+Round 621 merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them) and `kernel_args` stays at 997 bytes; baseband is not yet device-verified in this repository. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness. The [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
 
 | Area | Changes |
 | --- | --- |
-| Positioning (GPS) | Starts MPSS/GNSS with PAS metadata in the low 4 GiB `cdsp_region` address; `fuxi_modem.c` registers a QMI LOC `0x10` client in `STANDALONE` mode, injects UTC time and reports position/satellites at 1 Hz; the `FuxiGnss` IOKit service and `fuxi-sensord` bridge fixes into `locationd` via `CLSimulationManager`; `locationd` disables automatic cohort merging to avoid the FPAC crash. |
+| Baseband and data path | Adds `coachz_baseband` / `coachz_bb_pdp` (22 IOKit services impersonating the Mav25 baseband), `fuxi_modem.c` (PAS/GLINK/QRTR), `fuxi_ipa.c` (IPA v5.5/GSI data path), `FuxiModemProbe.cpp` (MPSS bring-up), plus `FuxiModemRmtfs` / `FuxiModemTftp` / `FuxiModemFirmware` / `FuxiModemStubs` / `ModemGlink` / `modem_qrtr`; removes the old `package/gnss/` subset. |
+| System integration | `board.toml` gains the `/baseband` ADT node and four CommCenter text fixups, and the profile gains `/product/baseband-chipset=mav25`; `HidInputProbe` starts `native_fuxi_modem_probe` by default and `BootWatchdogPolicy` keeps `com.apple.CommCenter` while baseband is on; the default hide list of `fuxi-vmm-present-proc-filter.patch` adds CommCenter / abm-helper / MobileGestaltHelper and related helpers; a new `fuxi-baseband-fw-mount.patch` union-mounts `/private/var/ngpu/baseband-fw/standalone` over `/usr/standalone/firmware`. |
+| Positioning (GPS) | The QMI LOC client and `FuxiGnss` service are folded into the new `fuxi_modem.c` / `FuxiModemProbe.cpp`: `STANDALONE` mode, UTC injection and 1 Hz position/satellite reports; `FuxiGnss` feeds `locationd` via `fuxi-sensord` and `CoreLocation`, and `locationd` disables automatic cohort merging to avoid the FPAC crash. |
 | Wireless, flashlight and system apps | Fixed Bluetooth inquiry/BLE coexistence scheduling to raise discovery counts; the flashlight works end to end from the Lock Screen and Control Center; the Files app crash from bindfs `FINode(/)` resolution is fixed by `fuxi-union-one-volume.patch`; auto-brightness uses ALS metadata and forwards `DisplayBrightness` notifications. |
-| Build and CI | The GitHub `package` workflow applies `upstream-patches/` first, re-pins DarwinBoot `f4fda813` / RamBlock `847e7207` after fetch, then packages `images-ios-27.0.1-24A446-v57ap` (`boot.img`, `payload.img`, `kernel.macho`, etc.). |
+| Build and CI | `build-fuxi-touch-hid-27.py` compiles the full baseband archive into `libFuxiTouchHid.a`; the `package` workflow applies `upstream-patches/` first, extends UniXNU `devicetree.py` to emit the `baseband` node, re-pins DarwinBoot `f4fda813` / RamBlock `847e7207` after fetch, then packages `images-ios-27.0.1-24A446-v57ap`. |
 
 For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For Apple USB, replace that argument with `usb=1` and rebuild the payload and boot image. Apple USB disables serial screenshots, touch commands and remote reboot.
 
@@ -55,7 +57,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | GPS | ✅ | Working properly, positioning functional; satellite connectivity pending testing |
 | Weather app | ⚠️ | Can freeze or crash since switching to NativeMetal. |
 | Camera | ⚠️ | All four cameras have saved HEIC photos on the device. See [camera status](#camera-status). |
-| Baseband / SIM | ⚠️ | Merged the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON (`fuxi-modem=0`, `fuxi-gnss=0` disable them); not yet device-verified in this repository. `fuxi-baseband-fw-mount.patch` attempts to union-mount `/private/var/ngpu/baseband-fw/standalone`; ABM firmware lookup needs the `Mav25` `Info.plist`/`Options.plist` in the addon. |
+| Baseband / SIM | ⚠️ | Merged the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON (`fuxi-modem=0`, `fuxi-gnss=0` disable them); not yet device-verified in this repository. The `Mav25` `Info.plist` / `Options.plist` must be supplied by the addon under `/private/var/ngpu/baseband-fw/standalone`; the current addon does not carry them, so the ABM firmware path is unverified. |
 
 ✅ works · ⚠️ works in part · ❌ does not work
 
@@ -112,11 +114,16 @@ git clone https://github.com/Kerfand/UniXNU-fuxi.git
 git clone --recurse-submodules https://github.com/Mrioosts/uefi-fuxi.git
 UniXNU-fuxi/scripts/apply-upstream-patches.sh
 ln -sfn ../../../UniXNU-fuxi/os-profiles/$OS UniXNU/profiles/os/$OS
+# Let devicetree.py emit the /baseband node configured in board.toml (same as CI; on Linux use sed -i without '')
+sed -i '' "s/for name in ('defaults', 'options', 'product', 'buttons'):/for name in ('defaults', 'options', 'product', 'buttons', 'baseband'):/" \
+  UniXNU/scripts/unixnu/devicetree.py
 ```
 
 The script pins DarwinBoot and RamBlock directly. Other patched components use the revision in each patch header. Build NativeMetal separately using the [driver instructions](scripts/nativemetal/).
 
 > Note: `unixnu fetch` and the `deps` step of `scripts/package.sh` run `git submodule update` again, resetting the clean DarwinBoot / RamBlock submodules to the UniXNU gitlinks (`59fcf5d` / `00a6e5dd`); the firmware step then fails to apply `patches/darwinboot/01-entry-poc-clean.patch` at `Entry.S:27`. CI re-checks out `f4fda813` / `847e7207` after fetch and leaves one local line in each submodule README so `deps` skips submodules with modified tracked files. Locally, follow the `re-pin DarwinBoot and RamBlock after fetch` step in [`.github/workflows/package.yml`](.github/workflows/package.yml).
+
+> Baseband firmware: the 24A446 rootfs has no `/usr/standalone/firmware/Baseband/Mav25`; `fuxi-baseband-fw-mount.patch` union-mounts `/private/var/ngpu/baseband-fw/standalone` over `/usr/standalone/firmware`. Put the `Mav25` `Info.plist` / `Options.plist` extracted from the Apple firmware (local only, never commit) into the addon at `/private/var/ngpu/baseband-fw/standalone/Baseband/Mav25/`; `build-fuxi-gpu-addon.py` does not write that directory yet, and ABM's firmware lookup fails without it.
 
 ### 3. Select the configuration and check it
 
@@ -217,7 +224,7 @@ python3 fuxi-ctl.py --log ~/fuxi.log reboot-fastboot            # back to fastbo
 
 ### GitHub Actions
 
-[`.github/workflows/package.yml`](.github/workflows/package.yml) runs the same flow on `macos-26` and uploads `boot.img`, `payload.img`, `kernel.macho` and more (kept for 7 days). Configure the repository secrets `UNIXNU_UNIQUE_CHIP_ID` (platform seed) and `FUXI_A740_ZAP_MBN_B64` (Base64 of this phone's `a740_zap.mbn`), then trigger it manually with `workflow_dispatch`.
+[`.github/workflows/package.yml`](.github/workflows/package.yml) runs the same flow on `macos-26` and uploads `boot.img`, `payload.img`, `kernel.macho` and more (kept for 7 days). Configure the repository secrets `UNIXNU_UNIQUE_CHIP_ID` (platform seed) and `FUXI_A740_ZAP_MBN_B64` (Base64 of this phone's `a740_zap.mbn`), then trigger it manually with `workflow_dispatch`. The workflow also patches UniXNU `scripts/unixnu/devicetree.py` to emit the `/baseband` node; the baseband `Mav25` `Info.plist` / `Options.plist` are not in the repository, so CI artifacts do not include that firmware folder.
 
 ## Documentation
 

@@ -11,15 +11,17 @@
 | [Kerfand/NativeMetal（`fuxi-ios27` 分支）](https://github.com/Kerfand/NativeMetal/tree/fuxi-ios27) | GPU 驱动的 iOS 27 移植 |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | SM8550 共享支持，版本固定在 [feeds.toml](feeds.toml) |
 
-## 近期更新 · 第 605–620 轮
+## 近期更新 · 第 621 轮（基带并入）
 
-第 620 轮完成 GPS 定位链路：拉起 SM8550 MPSS/GNSS，经 QMI LOC 发布 `FuxiGnss` 并由 `fuxi-sensord` 通过 `CoreLocation` 喂给 `locationd`，同时修复 `locationd` 的 Cohort FPAC 崩溃（App Store 白屏根因）。第 572–598 轮已完成蓝牙扫描/共存、手电筒 UI→硬件、文件 App 崩溃与自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
+第 621 轮并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC）。基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。第 605–620 轮完成了 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
 
 | 模块 | 变化 |
 | --- | --- |
-| 定位（GPS） | 拉起 MPSS/GNSS（PAS 元数据放 `cdsp_region` 低 4 GiB 物理地址）；`fuxi_modem.c` 以 QMI LOC `0x10` 客户端设置 `STANDALONE` 模式、注入 UTC 时间并以 1 Hz 上报位置/卫星；`FuxiGnss` IOKit 服务 + `fuxi-sensord` 经 `CLSimulationManager` 接入 `locationd`；`locationd` 禁用自动 Cohort 合并以避开 FPAC 崩溃。 |
+| 基带与数据面 | 引入 `coachz_baseband` / `coachz_bb_pdp`（22 个 IOKit 服务伪装 Mav25 基带）、`fuxi_modem.c`（PAS/GLINK/QRTR）、`fuxi_ipa.c`（IPA v5.5/GSI 数据面）、`FuxiModemProbe.cpp`（MPSS 启动）及 `FuxiModemRmtfs` / `FuxiModemTftp` / `FuxiModemFirmware` / `FuxiModemStubs` / `ModemGlink` / `modem_qrtr` 等；删除旧的 `package/gnss/` 子集。 |
+| 系统集成 | `board.toml` 增加 `/baseband` ADT 节点与 4 条 CommCenter text fixup，profile 增加 `/product/baseband-chipset=mav25`；`HidInputProbe` 默认拉起 `native_fuxi_modem_probe`，`BootWatchdogPolicy` 在基带开启时保留 `com.apple.CommCenter`；`fuxi-vmm-present-proc-filter.patch` 的默认隐藏列表加入 CommCenter / abm-helper / MobileGestaltHelper 等；新增 `fuxi-baseband-fw-mount.patch`，默认把 `/private/var/ngpu/baseband-fw/standalone` 联合挂载到 `/usr/standalone/firmware`。 |
+| 定位（GPS） | 原 GNSS QMI LOC 客户端与 `FuxiGnss` 服务移植到新的 `fuxi_modem.c` / `FuxiModemProbe.cpp`：以 `STANDALONE` 模式注入 UTC 时间并以 1 Hz 上报位置/卫星；`FuxiGnss` 经 `fuxi-sensord` 通过 `CoreLocation` 喂给 `locationd`，`locationd` 禁用自动 Cohort 合并以避开 FPAC 崩溃。 |
 | 无线、手电筒与系统应用 | 修复蓝牙经典查询与 BLE 共存调度后扫描数量提升；手电筒从锁屏/控制中心 UI 到硬件全链路点亮；文件 App 由 `fuxi-union-one-volume.patch` 修复 bindfs 卷 `FINode(/)` 解析；自动亮度接入 ALS 元数据与 `DisplayBrightness` 通知转发。 |
-| 构建与 CI | GitHub `package` 工作流先应用 `upstream-patches/`，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并跑完打包，产出 `images-ios-27.0.1-24A446-v57ap`（`boot.img`、`payload.img`、`kernel.macho` 等）。 |
+| 构建与 CI | `build-fuxi-touch-hid-27.py` 将完整基带对象编进 `libFuxiTouchHid.a`；`package` 工作流先应用 `upstream-patches/`，再给 UniXNU `devicetree.py` 加上 `baseband` 节点输出，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并打包 `images-ios-27.0.1-24A446-v57ap`。 |
 
 串口调试默认使用 [board.toml](board.toml) 中的 `qcom-usb-debug=1`。要使用 Apple USB，请将该参数替换为 `usb=1`，再重新打包载荷和启动镜像。Apple USB 模式下无法通过串口截图、模拟触摸或远程重启。
 
@@ -55,7 +57,7 @@
 | GPS | ✅ | 工作正常、定位正常、卫星待测试 |
 | 天气 App | ⚠️ | 换用 NativeMetal 后会卡死或闪退 |
 | 相机 | ⚠️ | 四颗摄像头均已在真机上保存 HEIC 照片，详见[相机进展](#相机进展) |
-| 基带 / SIM | ⚠️ | 已并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC）；基带/GNSS 默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关），本仓库尚未完成真机实测。`fuxi-baseband-fw-mount.patch` 会尝试挂载 `/private/var/ngpu/baseband-fw/standalone`，若 addon 未带 `Mav25` 的 `Info.plist`/`Options.plist` 则 ABM 固件查找仍待验证。 |
+| 基带 / SIM | ⚠️ | 已并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭）；本仓库尚未完成真机实测。`Mav25` 的 `Info.plist` / `Options.plist` 需由 addon 放到 `/private/var/ngpu/baseband-fw/standalone`，当前 addon 未携带，ABM 固件路径待验证。 |
 
 ✅ 可工作 · ⚠️ 不完全工作 · ❌ 不工作
 
@@ -112,11 +114,16 @@ git clone https://github.com/Kerfand/UniXNU-fuxi.git
 git clone --recurse-submodules https://github.com/Mrioosts/uefi-fuxi.git
 UniXNU-fuxi/scripts/apply-upstream-patches.sh
 ln -sfn ../../../UniXNU-fuxi/os-profiles/$OS UniXNU/profiles/os/$OS
+# 让 devicetree.py 也输出 board.toml 里的 /baseband 节点（CI 同款；Linux 的 sed -i 不带空串）
+sed -i '' "s/for name in ('defaults', 'options', 'product', 'buttons'):/for name in ('defaults', 'options', 'product', 'buttons', 'baseband'):/" \
+  UniXNU/scripts/unixnu/devicetree.py
 ```
 
 脚本直接固定 DarwinBoot 和 RamBlock 版本，其余补丁按文件头标注的提交应用。NativeMetal 需按[驱动说明](scripts/nativemetal/)单独构建。
 
 > 注意：`unixnu fetch` 与 `scripts/package.sh` 的 deps 会再次执行 `git submodule update`，把干净的 DarwinBoot / RamBlock 重置回 UniXNU 记录的 gitlink（`59fcf5d` / `00a6e5dd`），导致固件阶段 `patches/darwinboot/01-entry-poc-clean.patch` 在 `Entry.S:27` 打不上。CI 在 fetch 后重新 checkout `f4fda813` / `847e7207`，并在两个子模块的 README 留一行本地修改（deps 会跳过有 tracked 修改的子模块）；本地按 [`.github/workflows/package.yml`](.github/workflows/package.yml) 的 `re-pin DarwinBoot and RamBlock after fetch` 步骤同样处理。
+
+> 基带固件：24A446 的 rootfs 里没有 `/usr/standalone/firmware/Baseband/Mav25`；`fuxi-baseband-fw-mount.patch` 会把 `/private/var/ngpu/baseband-fw/standalone` 联合挂载到 `/usr/standalone/firmware`。需要把从 Apple 固件提取的 `Mav25` `Info.plist` / `Options.plist`（仅本机用，不入库）放进 addon 的 `/private/var/ngpu/baseband-fw/standalone/Baseband/Mav25/`；当前 `build-fuxi-gpu-addon.py` 尚未自动写入该目录，缺失时 ABM 的基带固件查找会失败。
 
 ### 3. 选择配置并检查
 
@@ -217,7 +224,7 @@ python3 fuxi-ctl.py --log ~/fuxi.log reboot-fastboot            # 回到 fastboo
 
 ### GitHub Actions
 
-[`.github/workflows/package.yml`](.github/workflows/package.yml) 在 `macos-26` 上按同一流程打包并上传 `boot.img`、`payload.img`、`kernel.macho` 等（产物保留 7 天）。在仓库 Secrets 配置 `UNIXNU_UNIQUE_CHIP_ID`（平台种子）与 `FUXI_A740_ZAP_MBN_B64`（本机 `a740_zap.mbn` 的 Base64）后，可手动 `workflow_dispatch` 触发。
+[`.github/workflows/package.yml`](.github/workflows/package.yml) 在 `macos-26` 上按同一流程打包并上传 `boot.img`、`payload.img`、`kernel.macho` 等（产物保留 7 天）。在仓库 Secrets 配置 `UNIXNU_UNIQUE_CHIP_ID`（平台种子）与 `FUXI_A740_ZAP_MBN_B64`（本机 `a740_zap.mbn` 的 Base64）后，可手动 `workflow_dispatch` 触发。工作流还会给 UniXNU 的 `scripts/unixnu/devicetree.py` 打上输出 `/baseband` 节点的补丁；基带 `Mav25` 的 `Info.plist` / `Options.plist` 不在仓库里，CI 产物不含该固件目录。
 
 ## 文档
 
