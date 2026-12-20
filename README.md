@@ -11,9 +11,9 @@
 | [Kerfand/NativeMetal（`fuxi-ios27` 分支）](https://github.com/Kerfand/NativeMetal/tree/fuxi-ios27) | GPU 驱动的 iOS 27 移植 |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | SM8550 共享支持，版本固定在 [feeds.toml](feeds.toml) |
 
-## 近期更新 · 第 621 轮（基带并入）
+## 近期更新 · 基带并入与上游同步
 
-第 621 轮并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC）。基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。第 605–620 轮完成了 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
+并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。同时合并 Kerfand 上游更新：12GB 机型可用内存由 8.0 GiB 扩到 10.51 GiB、120Hz 性能与着色器缓存检查、平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
 
 | 模块 | 变化 |
 | --- | --- |
@@ -21,6 +21,7 @@
 | 系统集成 | `board.toml` 增加 `/baseband` ADT 节点与 4 条 CommCenter text fixup，profile 增加 `/product/baseband-chipset=mav25`；`HidInputProbe` 默认拉起 `native_fuxi_modem_probe`，`BootWatchdogPolicy` 在基带开启时保留 `com.apple.CommCenter`；`fuxi-vmm-present-proc-filter.patch` 的默认隐藏列表加入 CommCenter / abm-helper / MobileGestaltHelper 等；新增 `fuxi-baseband-fw-mount.patch`，默认把 `/private/var/ngpu/baseband-fw/standalone` 联合挂载到 `/usr/standalone/firmware`。 |
 | 定位（GPS） | 原 GNSS QMI LOC 客户端与 `FuxiGnss` 服务移植到新的 `fuxi_modem.c` / `FuxiModemProbe.cpp`：以 `STANDALONE` 模式注入 UTC 时间并以 1 Hz 上报位置/卫星；`FuxiGnss` 经 `fuxi-sensord` 通过 `CoreLocation` 喂给 `locationd`，`locationd` 禁用自动 Cohort 合并以避开 FPAC 崩溃。 |
 | 无线、手电筒与系统应用 | 修复蓝牙经典查询与 BLE 共存调度后扫描数量提升；手电筒从锁屏/控制中心 UI 到硬件全链路点亮；文件 App 由 `fuxi-union-one-volume.patch` 修复 bindfs 卷 `FINode(/)` 解析；自动亮度接入 ALS 元数据与 `DisplayBrightness` 通知转发。 |
+| 内存、性能与充电（上游同步） | `owned_memory_size` 改为 `0x280000000` 并加入 window-memory / 1 GiB 排除区补丁，把 12GB 机型可用内存扩到 10.51 GiB；120Hz 性能策略与着色器缓存检查、平台睡眠、时钟与充电曲线调整、67W MiPPS 快充，以及 QcomDwc3 UCSI / ArmCpu platform-sleep 驱动补丁；GNSS 随亮灭屏启停并降低日志频率。 |
 | 构建与 CI | `build-fuxi-touch-hid-27.py` 将完整基带对象编进 `libFuxiTouchHid.a`；`package` 工作流先应用 `upstream-patches/`，再给 UniXNU `devicetree.py` 加上 `baseband` 节点输出，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并打包 `images-ios-27.0.1-24A446-v57ap`。 |
 
 串口调试默认使用 [board.toml](board.toml) 中的 `qcom-usb-debug=1`。要使用 Apple USB，请将该参数替换为 `usb=1`，再重新打包载荷和启动镜像。Apple USB 模式下无法通过串口截图、模拟触摸或远程重启。
@@ -42,17 +43,19 @@
 | 声音 | ✅ | 工作正常、播放声音、调节音量 |
 | 存储 | ✅ | 工作正常、重启保留用户数据、128G |
 | 电池 | ✅ | 工作正常、电量显示、充电状态 |
-| 充电 | ✅ | 工作正常、快充:PD/PPS/MiPPS |
+| 充电 | ✅ | 工作正常、快充:PD/PPS、MiPPS |
 | 亮度 | ✅ | 工作正常、亮度控制 |
 | 震动 | ✅ | 工作正常、官方手感 |
 | 蓝牙 | ✅ | 工作正常、扫描、配对小米耳机并正常播放音乐 |
+| 内存 | ✅ | 工作正常、10.51GB |
 | 麦克风 | ✅ | 工作正常、备忘录录音 |
-| 手电筒 | ✅ | 工作正常、锁屏界面正常电亮 |
+| 手电筒 | ✅ | 工作正常、锁屏界面正常点亮 |
 | 传感器 | ✅ | 工作正常、自动旋转、指南针可用、自动亮度 |
 | 视频硬解 | ✅ | 工作正常、播放视频 |
 | Apple id和App store及APNs消息推送 | ✅ | 工作正常、Apple id登录、App store安装应用、应用脱壳、消息推送 |
 | Wi-Fi | ✅ | 正常上网、连接5G Wifi、下载972.80Mbps、上传60.25Mbps |
 | USB | ✅ | 工作正常、串口:日志、重启、截图、触摸 AppleUSB:连接爱思助手 |
+| CPU | ✅ |  |
 | GPU | ✅ | 工作正常、最高频率、支持调频、最高120hz |
 | GPS | ✅ | 工作正常、定位正常、卫星待测试 |
 | 天气 App | ⚠️ | 换用 NativeMetal 后会卡死或闪退 |
@@ -61,7 +64,7 @@
 
 ✅ 可工作 · ⚠️ 不完全工作 · ❌ 不工作
 
-其他已知问题：未实现 Wi-Fi 随机 MAC，设置里会显示“隐私警告”。
+其他已知问题：未实现 Wi-Fi 随机 MAC，设置里会显示“隐私警告”；卡顿掉帧，相机前摄画面相反、后摄焦段不全、无法自动/手动对焦、录制视频帧率低。
 
 ### 相机进展
 

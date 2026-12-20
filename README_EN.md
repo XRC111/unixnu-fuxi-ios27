@@ -11,9 +11,9 @@
 | [Kerfand/NativeMetal (branch `fuxi-ios27`)](https://github.com/Kerfand/NativeMetal/tree/fuxi-ios27) | iOS 27 port of the GPU driver |
 | [UniXNU-sm8550-common](https://github.com/UniXNU/UniXNU-sm8550-common) | Shared SM8550 support, pinned in [feeds.toml](feeds.toml) |
 
-## Recent updates · round 621 (baseband merge)
+## Recent updates · baseband merge and upstream sync
 
-Round 621 merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them) and `kernel_args` stays at 997 bytes; baseband is not yet device-verified in this repository. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness. The [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
+This branch merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC); baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them), `kernel_args` stays at 997 bytes, and baseband is not yet device-verified here. It also merges upstream Kerfand updates: usable RAM on 12 GB units expanded from 8.0 GiB to 10.51 GiB, 120Hz perf and shader-cache check, platform sleep, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness; the [NativeMetal patch](upstream-patches/NativeMetal.patch) still targets FoXLinne commit `3ecd503b`.
 
 | Area | Changes |
 | --- | --- |
@@ -21,6 +21,7 @@ Round 621 merges the experimental iOS 27 baseband port from `yigezhong011-ops` (
 | System integration | `board.toml` gains the `/baseband` ADT node and four CommCenter text fixups, and the profile gains `/product/baseband-chipset=mav25`; `HidInputProbe` starts `native_fuxi_modem_probe` by default and `BootWatchdogPolicy` keeps `com.apple.CommCenter` while baseband is on; the default hide list of `fuxi-vmm-present-proc-filter.patch` adds CommCenter / abm-helper / MobileGestaltHelper and related helpers; a new `fuxi-baseband-fw-mount.patch` union-mounts `/private/var/ngpu/baseband-fw/standalone` over `/usr/standalone/firmware`. |
 | Positioning (GPS) | The QMI LOC client and `FuxiGnss` service are folded into the new `fuxi_modem.c` / `FuxiModemProbe.cpp`: `STANDALONE` mode, UTC injection and 1 Hz position/satellite reports; `FuxiGnss` feeds `locationd` via `fuxi-sensord` and `CoreLocation`, and `locationd` disables automatic cohort merging to avoid the FPAC crash. |
 | Wireless, flashlight and system apps | Fixed Bluetooth inquiry/BLE coexistence scheduling to raise discovery counts; the flashlight works end to end from the Lock Screen and Control Center; the Files app crash from bindfs `FINode(/)` resolution is fixed by `fuxi-union-one-volume.patch`; auto-brightness uses ALS metadata and forwards `DisplayBrightness` notifications. |
+| Memory, performance and charging (upstream sync) | `owned_memory_size` becomes `0x280000000` with window-memory / 1 GiB excluded-range patches, expanding 12 GB units to 10.51 GiB usable RAM; 120Hz performance policy and shader-cache check, platform sleep, clock and charging-curve changes, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches; GNSS now stops while the screen is off and logs less often. |
 | Build and CI | `build-fuxi-touch-hid-27.py` compiles the full baseband archive into `libFuxiTouchHid.a`; the `package` workflow applies `upstream-patches/` first, extends UniXNU `devicetree.py` to emit the `baseband` node, re-pins DarwinBoot `f4fda813` / RamBlock `847e7207` after fetch, then packages `images-ios-27.0.1-24A446-v57ap`. |
 
 For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For Apple USB, replace that argument with `usb=1` and rebuild the payload and boot image. Apple USB disables serial screenshots, touch commands and remote reboot.
@@ -42,10 +43,11 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | Sound | ✅ | Playback and volume |
 | Storage | ✅ | User data survives a restart and 128G |
 | Battery | ✅ | Level and charging state |
-| Charging | ✅ | Fast charging: PD/PPS/MiPPS |
+| Charging | ✅ | Fast charging: PD/PPS, MiPPS |
 | Brightness | ✅ | Brightness control works. |
 | Haptics | ✅ | Vibration feels like the stock Xiaomi firmware. |
 | Bluetooth | ✅ | Scanning works; paired with Xiaomi earbuds and plays music normally. |
+| Memory | ✅ | Working properly, 10.51 GB |
 | Microphone | ✅ | Voice Memos records audio. |
 | Flashlight | ✅ | Works; turns on normally from the Lock Screen. |
 | Sensors | ✅ | Auto-rotation, compass, and auto-brightness work. |
@@ -53,6 +55,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | Apple ID, App Store and APNs | ✅ | Apple ID sign-in, App Store downloads, app unpacking and push notifications work. |
 | Wi-Fi | ✅ | Normal internet usage, connected to 5G Wi-Fi: 972.80 Mbps download, 60.25 Mbps upload. |
 | USB | ✅ | Serial mode supports logging, rebooting, screenshots and simulated touch input. Apple USB mode connects to 3uTools. |
+| CPU | ✅ |  |
 | GPU | ✅ | Supports frequency scaling up to the maximum GPU clock and display refresh rates up to 120 Hz. |
 | GPS | ✅ | Working properly, positioning functional; satellite connectivity pending testing |
 | Weather app | ⚠️ | Can freeze or crash since switching to NativeMetal. |
@@ -61,7 +64,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 
 ✅ works · ⚠️ works in part · ❌ does not work
 
-Other known issues: no randomized Wi-Fi MAC, so Settings shows a privacy warning.
+Other known issues: no randomized Wi-Fi MAC, so Settings shows a privacy warning; lag and frame drops; the front camera image is mirrored; the rear cameras lack full focal range coverage; autofocus/manual focus does not work; video recording runs at a low frame rate.
 
 ### Camera status
 
