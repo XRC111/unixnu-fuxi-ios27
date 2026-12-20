@@ -133,11 +133,16 @@ jobs:
         # under patches/darwinboot and the RamBlock the firmware step needs are written against the
         # commits apply-upstream-patches.sh pinned (f4fda813 / 847e7207); with 59fcf5d the
         # 01-entry-poc-clean.patch hunk at Entry.S:27 does not apply (run 3 failed exactly there).
+        # `unixnu release` runs the deps step once more (fetch + `git submodule update`), so a clean
+        # checkout is reset again before firmware applies the patch (run 4 failed the same way).
+        # update_submodules() skips submodules with modified tracked files, so leave a harmless
+        # tracked README note in both after pinning; the pins then survive the release deps step.
         run: |
           re-pin() {
             local dir=$1 url=$2 sha=$3
             git -C "$dir" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$sha"
             git -C "$dir" checkout -q "$sha"
+            printf '\n<!-- device ci pin %s -->\n' "$sha" >> "$dir/README.md"
             echo "$dir $(git -C "$dir" rev-parse --short HEAD)"
           }
           re-pin UniXNU/drivers/DarwinBoot https://github.com/UniXNU/DarwinBoot.git f4fda8138f421dad6c85c7911505c74f37c83478
