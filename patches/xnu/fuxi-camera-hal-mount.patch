@@ -2,9 +2,13 @@ Mount /System/Library/MediaCapture/ISP.mediacapture and sanitized V57 CMCapture 
 
 --- a/bsd/kern/kern_exec.c
 +++ b/bsd/kern/kern_exec.c
-@@ -8600,11 +8600,57 @@
+@@ -8600,15 +8600,61 @@
  volatile int native_audio_hal_stage = -1;
  volatile int native_audio_hal_status = -1;
+ volatile int native_appsync_lib_stage = -1;
+ volatile int native_appsync_lib_status = -1;
+ volatile int native_appsync_sb_stage = -1;
+ volatile int native_appsync_sb_status = -1;
 +volatile int native_camera_hal_stage = -1;
 +volatile int native_camera_hal_status = -1;
 +volatile int native_camera_v57_stage = -1;
