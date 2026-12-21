@@ -13,7 +13,7 @@
 
 ## 近期更新 · 基带并入与上游同步
 
-并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。新增内置 **Fuxi 安装器**（`FuxiInstaller.app`）与 UniXNU AppSync 适配：无论 IPA 是否签名，都可像安卓应用安装器一样预览并一键安装。同时合并 Kerfand 上游更新：12GB 机型可用内存由 8.0 GiB 扩到 10.51 GiB、120Hz 性能与着色器缓存检查、平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复；当前 [NativeMetal 补丁](upstream-patches/NativeMetal.patch) 基于 FoXLinne 的 `3ecd503b`。
+并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。新增内置 **Fuxi 安装器**（`FuxiInstaller.app`）与 UniXNU AppSync 适配：无论 IPA 是否签名，都可像安卓应用安装器一样预览并一键安装。同时合并 Kerfand 上游更新：12GB 机型采用 9.90 GiB 高位内存配置（`owned_memory_outside_reserved` 排除低位段以免 Gunyah 看门狗咬死）、NativeMetal `24d1597`（含 RenderBox 小组件修复、着色器缓存校验）、`fuxi_cpu_tune=73`、UFS 4.0 零拷贝 DMA/8 路流水线（顺序写 2488.9 MB/s）、控制中心小组件修复、120Hz 性能与平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复。
 
 | 模块 | 变化 |
 | --- | --- |
@@ -21,7 +21,7 @@
 | 系统集成 | `board.toml` 增加 `/baseband` ADT 节点与 4 条 CommCenter text fixup，profile 增加 `/product/baseband-chipset=mav25`；`HidInputProbe` 默认拉起 `native_fuxi_modem_probe`，`BootWatchdogPolicy` 在基带开启时保留 `com.apple.CommCenter`；`fuxi-vmm-present-proc-filter.patch` 的默认隐藏列表加入 CommCenter / abm-helper / MobileGestaltHelper 等；新增 `fuxi-baseband-fw-mount.patch`，默认把 `/private/var/ngpu/baseband-fw/standalone` 联合挂载到 `/usr/standalone/firmware`。 |
 | 定位（GPS） | 原 GNSS QMI LOC 客户端与 `FuxiGnss` 服务移植到新的 `fuxi_modem.c` / `FuxiModemProbe.cpp`：以 `STANDALONE` 模式注入 UTC 时间并以 1 Hz 上报位置/卫星；`FuxiGnss` 经 `fuxi-sensord` 通过 `CoreLocation` 喂给 `locationd`，`locationd` 禁用自动 Cohort 合并以避开 FPAC 崩溃。 |
 | 无线、手电筒与系统应用 | 修复蓝牙经典查询与 BLE 共存调度后扫描数量提升；手电筒从锁屏/控制中心 UI 到硬件全链路点亮；文件 App 由 `fuxi-union-one-volume.patch` 修复 bindfs 卷 `FINode(/)` 解析；自动亮度接入 ALS 元数据与 `DisplayBrightness` 通知转发。 |
-| 内存、性能与充电（上游同步） | `owned_memory_size` 改为 `0x280000000` 并加入 window-memory / 1 GiB 排除区补丁，把 12GB 机型可用内存扩到 10.51 GiB；120Hz 性能策略与着色器缓存检查、平台睡眠、时钟与充电曲线调整、67W MiPPS 快充，以及 QcomDwc3 UCSI / ArmCpu platform-sleep 驱动补丁；GNSS 随亮灭屏启停并降低日志频率。 |
+| 内存、性能、存储与充电（上游同步） | `owned_memory_size=0x280000000`，`owned_memory_outside_reserved` 保留 `0x80000000:0x80000000` + `0x880000000:0x4000`，稳定采用 9.90 GiB 高位内存；NativeMetal 升级到 `24d1597`（RenderBox 小组件/玻璃 SYSMEM 优化、着色器缓存修复），`fuxi_cpu_tune=73`（轻载降频提效），UFS 4.0 零拷贝 DMA + 8 路并发流水线（顺序读 3500.6 MB/s、顺序写 2488.9 MB/s），`BootWatchdogPolicy` 保留 `siriactionsd` 修复控制中心小组件；120Hz 策略、平台睡眠、67W MiPPS 快充、QcomDwc3 UCSI / ArmCpu platform-sleep 驱动补丁；GNSS 随亮灭屏启停并降低日志频率。 |
 | 应用安装器（FuxiInstaller） | 合并 UniXNU AppSync 适配（`fuxi-appsync-user-trust.patch`、`fuxi-appsync-runtime.patch`、`scripts/build-appsync.py`）：在 `installd` / `MobileInstallationHelperService` / `SpringBoard` 注入 `UniXNUAppSync.dylib`，对未签名/伪签名/过期 IPA 启用原生 ad-hoc 签名并用机内 `ldid` 修复代码与资源签名；内核 `appsync_trust_user_code` 动态信任其 CDHash。新增内置 `FuxiInstaller.app`（`installer/FuxiInstaller.m`）：支持文件选择器、从「文件」App 共享打开、本地 IPA 列表和已安装应用管理，显示图标/版本/架构/签名/加密状态与声明权限，一键调用 `LSApplicationWorkspace` 安装并打开应用。 `appsync` 与基带一样在代码中默认开启（`appsync=0` 关闭）。 |
 | 构建与 CI | `build-fuxi-touch-hid-27.py` 将完整基带对象编进 `libFuxiTouchHid.a`；`package` 工作流先应用 `upstream-patches/`，再给 UniXNU `devicetree.py` 加上 `baseband` 节点输出，fetch 后重新固定 DarwinBoot `f4fda813` / RamBlock `847e7207` 并打包 `images-ios-27.0.1-24A446-v57ap`。GPU addon 步骤传入 `--appsync`：从 OS DMG 提取 24A446 `installd` / helper / `SpringBoard` 构建 AppSync，并把 `applications/FuxiInstaller.app` 一并写入 addon（挂载到 `/Applications`）。 |
 
@@ -69,7 +69,7 @@
 | USB | ✅ | 工作正常、串口:日志、重启、截图、触摸 AppleUSB:连接爱思助手 |
 | CPU | ✅ | 工作正常、SM8550 3 簇动态调频 + AMP Edge 调度 + 轻载降频提效（`fuxi_cpu_tune=73`） |
 | GPU | ✅ | 工作正常、已合入上游 NativeMetal `24d1597`（含小组件 RenderBox 修复与玻璃 SYSMEM 优化）、最高 120 Hz、开机自动校验着色器缓存 |
-| GPS | ✅ | 工作正常、定位正常、卫星待测试 | 
+| GPS | ✅ | 工作正常、定位正常、卫星待测试 |
 | 天气 App | ⚠️ | 换用 NativeMetal 后会卡死或闪退 |
 | 相机 | ⚠️ | 四颗摄像头均已在真机上保存 HEIC 照片，详见[相机进展](#相机进展) |
 | 基带 / SIM | ⚠️ | 已并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭）；本仓库尚未完成真机实测。`Mav25` 的 `Info.plist` / `Options.plist` 需由 addon 放到 `/private/var/ngpu/baseband-fw/standalone`，当前 addon 未携带，ABM 固件路径待验证。 |
