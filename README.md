@@ -55,7 +55,7 @@
 | 存储 | ✅ | 工作正常、重启保留用户数据、128G；UFS 4.0（HS-G5 2-Lane）零拷贝 DMA + 8 路并发流水线，实测顺序读 `3500.6 MB/s`、顺序写 `2488.9 MB/s`、随机 4K 写 `209.1 MB/s (53.5K IOPS)` |
 | 电池 | ✅ | 工作正常、电量显示、充电状态 |
 | 充电 | ✅ | 工作正常、快充:PD/PPS、MiPPS |
-| 亮度 | ✅ | 工作正常、亮度控制 |
+| 亮度 | ✅ | 工作正常、亮度控制、自动亮度 |
 | 震动 | ✅ | 工作正常、官方手感 |
 | 蓝牙 | ✅ | 工作正常、扫描、配对小米耳机并正常播放音乐 |
 | 内存 | ✅ | 工作正常、12 GB 物理内存稳定可用 9.90 GiB（高位 DRAM；UEFI 已开放 10 GiB 高位 + 低位空闲段） |
@@ -63,15 +63,19 @@
 | 手电筒 | ✅ | 工作正常、锁屏界面正常点亮 |
 | 传感器 | ✅ | 工作正常、自动旋转、指南针可用、自动亮度 |
 | 视频硬解 | ✅ | 工作正常、播放视频 |
-| Apple id和App store及APNs消息推送 | ✅ | 工作正常、Apple id登录、App store安装应用、应用脱壳、消息推送 |
+| Apple id和App store及APNs消息推送 | ✅ | 工作正常、Apple id登录、App store安装应用、应用脱壳与重签（`fuxi-ldid` 支持 `-I` 标识与 FAT/Universal 框架）、消息推送 |
 | 应用安装器 | ⚠️ | 内置「Fuxi 安装器」+ AppSync 已并入并完成构建接入；支持未签名/企业证书/已脱壳 IPA 预览与一键安装、已安装应用打开/卸载，尚未真机验证 |
 | Wi-Fi | ✅ | 正常上网、连接5G Wifi、下载972.80Mbps、上传60.25Mbps |
 | USB | ✅ | 工作正常、串口:日志、重启、截图、触摸 AppleUSB:连接爱思助手 |
 | CPU | ✅ | 工作正常、SM8550 3 簇动态调频 + AMP Edge 调度 + 轻载降频提效（`fuxi_cpu_tune=73`） |
-| GPU | ✅ | 工作正常、已合入上游 NativeMetal `24d1597`（含小组件 RenderBox 修复与玻璃 SYSMEM 优化）、最高 120 Hz、开机自动校验着色器缓存 |
+| GPU | ✅ | 工作正常、已合入上游 NativeMetal `24d1597` + PR #83/#92，修复 OpenGL ES（`AppleMetalGLRenderer`）`yInvert` 横屏镜像与 `canGenerateMipmapLevels` GPU Mipmap 闪退（实测《我的世界》横屏/触摸/进图渲染正常）、最高 120 Hz、开机自动校验着色器缓存 |
 | GPS | ✅ | 工作正常、定位正常、卫星待测试 |
-| 天气 App | ⚠️ | 换用 NativeMetal 后会卡死或闪退 |
+| 天气 App | ⚠️ | 换用 NativeMetal 后曾出现卡死或闪退，上游已更新 Weather/GLES 修复记录（详见 HANDOFF） |
 | 相机 | ⚠️ | 四颗摄像头均已在真机上保存 HEIC 照片，详见[相机进展](#相机进展) |
+| 锁屏密码 | ❌ |  |
+| 人脸解锁 | ❌ |  |
+| 双击亮屏 | ❌ |  |
+| 抬手亮屏 | ❌ |  |
 | 基带 / SIM | ⚠️ | 已并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭）；本仓库尚未完成真机实测。`Mav25` 的 `Info.plist` / `Options.plist` 需由 addon 放到 `/private/var/ngpu/baseband-fw/standalone`，当前 addon 未携带，ABM 固件路径待验证。 |
 
 ✅ 可工作 · ⚠️ 不完全工作 · ❌ 不工作

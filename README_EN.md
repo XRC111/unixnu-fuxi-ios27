@@ -55,7 +55,7 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | Storage | ✅ | User data survives a restart (128G); UFS 4.0 (HS-G5 2-Lane) zero-copy DMA + 8-way pipeline, benchmarked at `3500.6 MB/s` seq read, `2488.9 MB/s` seq write, `209.1 MB/s (53.5K IOPS)` 4K random write. |
 | Battery | ✅ | Level and charging state |
 | Charging | ✅ | Fast charging: PD/PPS, MiPPS |
-| Brightness | ✅ | Brightness control works. |
+| Brightness | ✅ | Working normally, brightness control, automatic brightness |
 | Haptics | ✅ | Vibration feels like the stock Xiaomi firmware. |
 | Bluetooth | ✅ | Scanning works; paired with Xiaomi earbuds and plays music normally. |
 | Memory | ✅ | Operating correctly; 12 GB of physical RAM with 9.90 GiB available and stable (high-memory DRAM; UEFI has enabled 10 GiB of high-memory plus available low-memory segments). |
@@ -63,16 +63,20 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | Flashlight | ✅ | Works; turns on normally from the Lock Screen. |
 | Sensors | ✅ | Auto-rotation, compass, and auto-brightness work. |
 | Hardware video decoding | ✅ | Hardware-accelerated video playback works. |
-| Apple ID, App Store and APNs | ✅ | Apple ID sign-in, App Store downloads, app unpacking and push notifications work. |
+| Apple ID, App Store and APNs | ✅ | Apple ID sign-in, App Store downloads, app unpacking/re-signing (`fuxi-ldid` supports `-I` identifier & FAT/Universal frameworks) and push notifications work. |
 | App installer | ⚠️ | Built-in Fuxi Installer + AppSync merged and wired into the build; previews and installs unsigned/enterprise/decrypted IPAs, opens and uninstalls user apps; not yet device-verified |
 | Wi-Fi | ✅ | Normal internet usage, connected to 5G Wi-Fi: 972.80 Mbps download, 60.25 Mbps upload. |
 | USB | ✅ | Serial mode supports logging, rebooting, screenshots and simulated touch input. Apple USB mode connects to 3uTools. |
 | CPU | ✅ | SM8550 3-cluster EPSS dynamic governor, AMP Edge scheduling, and light-load efficiency tuning (`fuxi_cpu_tune=73`). |
-| GPU | ✅ | Merged upstream NativeMetal `24d1597` (with RenderBox widget fix & glass SYSMEM opt), up to 120 Hz, and automatic boot shader-cache integrity check. |
+| GPU | ✅ | Merged upstream NativeMetal `24d1597` + PR #83/#92, fixed OpenGL ES (`AppleMetalGLRenderer`) `yInvert` landscape mirroring & `canGenerateMipmapLevels` GPU mipmap crash (Minecraft landscape/touch/3D world verified), up to 120 Hz, and automatic boot shader-cache integrity check. |
 | Control Center | ✅ | Fixed iOS 27 WidgetKit control extensions (Timer, Calculator, Camera, Code Scanner, Screen Recording, Flashlight, etc.). |
 | GPS | ✅ | Working properly, positioning functional; satellite connectivity pending testing |
-| Weather app | ⚠️ | Can freeze or crash since switching to NativeMetal. |
 | Camera | ⚠️ | All four cameras have saved HEIC photos on the device. See [camera status](#camera-status). |
+| Weather app | ⚠️ | Froze or crashed after switching to NativeMetal; upstream recorded Weather/GLES fixes in HANDOFF. |
+| Lock Screen Password | ❌ |   |
+| Face Unlock | ❌ |   |
+| Double-tap to Wake | ❌ |   |
+| Lift to Wake | ❌ |   |
 | Baseband / SIM | ⚠️ | Merged the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON (`fuxi-modem=0`, `fuxi-gnss=0` disable them); not yet device-verified in this repository. The `Mav25` `Info.plist` / `Options.plist` must be supplied by the addon under `/private/var/ngpu/baseband-fw/standalone`; the current addon does not carry them, so the ABM firmware path is unverified. |
 
 ✅ works · ⚠️ works in part · ❌ does not work

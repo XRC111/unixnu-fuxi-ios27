@@ -31,6 +31,7 @@ extern "C" void fuxi_gpu_display_power(bool on);
 extern "C" void fuxi_wifi_display_power(bool on);
 extern "C" void fuxi_touch_display_power(bool on);
 extern "C" void fuxi_gnss_display_power(bool on) __attribute__((weak_import));
+extern "C" void fuxi_dpu_vblank_display_power(bool on) __attribute__((weak_import));
 static volatile uint32_t gLastLit = 0x43e;
 static bool gBenchDark;
 static volatile bool gDisplayPowered = true;
@@ -261,6 +262,7 @@ class FuxiBacklight : public IOService {
             fuxi_gpu_display_power(false);
             fuxi_wifi_display_power(false);
             if (&fuxi_gnss_display_power) fuxi_gnss_display_power(false);
+            if (&fuxi_dpu_vblank_display_power) fuxi_dpu_vblank_display_power(false);
         }
     }
     void publish(uint32_t value) {
@@ -358,6 +360,7 @@ public:
             fuxi_gpu_display_power(true);
             fuxi_wifi_display_power(true);
             if (&fuxi_gnss_display_power) fuxi_gnss_display_power(true);
+            if (&fuxi_dpu_vblank_display_power) fuxi_dpu_vblank_display_power(true);
             if (!wasOn) gRateDirty = true;
             uint32_t restore = __atomic_load_n(&gLastLit, __ATOMIC_ACQUIRE);
             if (restore < kMinLevel) restore = 0x43e;
