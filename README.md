@@ -63,24 +63,34 @@
 | 手电筒 | ✅ | 工作正常、锁屏界面正常点亮 |
 | 传感器 | ✅ | 工作正常、自动旋转、指南针可用、自动亮度 |
 | 视频硬解 | ✅ | 工作正常、播放视频 |
+| 面容解锁 | ✅ | 工作正常、基于前摄 OV32C 的 2D 人脸识别解锁（`FuxiFaceID.m` + `FuxiFaceUnlockd.m` + Vision Faceprint），支持原生「面容 ID 与密码」彩色实时取景录入与锁屏居中面容锁图标解锁，解锁速度/录入过程待优化 |
 | Apple id和App store及APNs消息推送 | ✅ | 工作正常、Apple id登录、App store安装应用、应用脱壳与重签（`fuxi-ldid` 支持 `-I` 标识与 FAT/Universal 框架）、消息推送 |
 | 应用安装器 | ⚠️ | 内置「Fuxi 安装器」+ AppSync 已并入并完成构建接入；支持未签名/企业证书/已脱壳 IPA 预览与一键安装、已安装应用打开/卸载，尚未真机验证 |
-| Wi-Fi | ✅ | 正常上网、连接5G Wifi、下载972.80Mbps、上传60.25Mbps |
+| Wi-Fi | ✅ | 正常上网、连接 5G Wi-Fi（下载 972.80 Mbps、上传 60.25 Mbps）；支持开机自动扫描已保存网络并连接信号最强热点（`FuxiWifiAutoJoin.m`） |
 | USB | ✅ | 工作正常、串口:日志、重启、截图、触摸 AppleUSB:连接爱思助手 |
-| CPU | ✅ | 工作正常、SM8550 3 簇动态调频 + AMP Edge 调度 + 轻载降频提效（`fuxi_cpu_tune=73`） |
-| GPU | ✅ | 工作正常、已合入上游 NativeMetal `24d1597` + PR #83/#92，修复 OpenGL ES（`AppleMetalGLRenderer`）`yInvert` 横屏镜像与 `canGenerateMipmapLevels` GPU Mipmap 闪退（实测《我的世界》横屏/触摸/进图渲染正常）、最高 120 Hz、开机自动校验着色器缓存 |
+| CPU | ✅ | 工作正常、SM8550 3 簇动态调频 + AMP Edge 调度 + SpringBoard 主线程 Prime X3 优先调度 + 轻载降频提效（`fuxi_cpu_tune=73`） |
+| GPU | ✅ | 工作正常、SM8550 DPU INTF_1 硬件 VSync + `backboardd` GMEM + 已合入上游 NativeMetal `24d1597` + PR #83/#92，修复 OpenGL ES `yInvert` 横屏镜像 / Mipmap 闪退（《我的世界》正常）、Metal `vertexAttributes` 反射（高德地图 3D 渲染正常）与 `MTLPixelFormatRGB8_420_2P` (`540`/`543`) 采样通道顺序（相机取景器与视频播放颜色正常）、最高 120 Hz、开机自动校验着色器缓存 |
 | GPS | ✅ | 工作正常、定位正常、卫星待测试 |
-| 天气 App | ⚠️ | 换用 NativeMetal 后曾出现卡死或闪退，上游已更新 Weather/GLES 修复记录（详见 HANDOFF） |
-| 相机 | ⚠️ | 四颗摄像头均已在真机上保存 HEIC 照片，详见[相机进展](#相机进展) |
-| 锁屏密码 | ❌ |  |
-| 人脸解锁 | ❌ |  |
+| 天气 App | ⚠️ | 换用 NativeMetal 后曾出现卡死/闪退（上游已有 Weather/GLES 修复记录），本仓库待真机复测 |
+| Rootless 根权限（`/var/jb`） | ✅ | 完整 Rootless 根权限支持：Procursus（`dpkg`/`apt`）、Sileo 商店（含 `giveMeRoot` 提权）、ElleKit 插件注入（`libfuxi-tweaks.dylib`）、`su`/`sudo`/`setuid` 与 OpenSSH |
+| 相机 | ⚠️ | 四摄 HEIC 拍照正常、后摄补全至 30× 变焦、修复取景器/视频播放偏色与长焦/前摄倒置，1080p/4K 录像仍在完善中，详见[相机进展](#相机进展) |
+| 发热功耗 | ⚠️ | 待优化 |
 | 双击亮屏 | ❌ |  |
 | 抬手亮屏 | ❌ |  |
 | 基带 / SIM | ⚠️ | 已并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭）；本仓库尚未完成真机实测。`Mav25` 的 `Info.plist` / `Options.plist` 需由 addon 放到 `/private/var/ngpu/baseband-fw/standalone`，当前 addon 未携带，ABM 固件路径待验证。 |
 
 ✅ 可工作 · ⚠️ 不完全工作 · ❌ 不工作
 
-其他已知问题：未实现 Wi-Fi 随机 MAC，设置里会显示“隐私警告”；卡顿掉帧，相机前摄画面相反、后摄焦段不全、无法自动/手动对焦、录制视频帧率低。
+其他已知问题：未实现 Wi-Fi 随机 MAC，设置里会显示“隐私警告”；部分场景偶发掉帧，功耗/发热异常，相机 1080p/4K 30/60fps 录像仍在完善中。
+
+## 更新日志
+
+### 2026-12-23
+- **锁屏密码支持**：参考 `melvincarroz/ios-hyper` 新增 `package/jb/FuxiPasscode.m`（注入 `SpringBoard` 与 `Preferences`），实现软件 PBKDF2-HMAC-SHA512 锁屏密码存储与验证，支持在「设置」中开启、更改、关闭密码及开机 `nopin=1` 应急解锁。
+- **2D 人脸解锁支持**：新增 `package/jb/FuxiFaceID.m` 与 `package/jb/FuxiFaceUnlockd.m`，将前置取帧适配至小米 13 `AppleCamera`（前摄 OV32C RAW10），通过 `NSBundle` 重定向加载 Vision CPU 人脸权重，自动写入 `MobileGestalt` `PearlIDCapability`，新增独立线程 BGGR RAW10 彩色实时圆形录入预览与居中锁屏面容锁图标（`SBUIProudLockIconView`）。
+- **相机取景器与视频播放偏色修复**：新增 `patches/adreno740/fuxi-nm-v2-ycbcr-540-codes.patch`，修正 `NativeAdrenoMetalV2` 对 `MTLPixelFormatRGB8_420_2P`（`540`/`543`）的原始 `(R=Cr, G=Y, B=Cb, A=1)` 采样打包，彻底解决相机取景器与相册视频播放的粉红/青色偏色。
+- **相机后摄 30× 变焦、方向与 ISP 管线改进**：新增 `camera/FuxiIspPipeline.h`（高效 Bayer 去马赛克/缩放管线）与 `package/jb/FuxiCamAppZoom.m`（配合 `jbsetup.c` 每次开机同步 `kern.fuxi_tweak_procs`），实机验证后摄 0.5×–30× 变焦正常；修复长焦（>3.2×）与前摄 OV32C 画面倒置、前摄缓冲池饥饿及 VCM 镜头 CDAF 对焦逻辑，更新 `QcomIris` 编码器与 V57 相机配置净化脚本。
+- **性能调优、Wi-Fi 自动加入与 Rootless JB（round707-715）**：`fuxi-perf-strip-dev-overhead.patch`、`fuxi-edge-prime-cpu.patch` 调整；`FuxiWifiAutoJoin.m` 开机扫描并加入最强已保存热点；`FuxiJbBoot.m`/`jbsetup.c` 与 `fuxi-rootless-jb.patch` 提供 `/var/jb` Rootless 根环境、Procursus/Sileo、ElleKit 插件注入与 OpenSSH；新增 `FuxiUicache.m` 与 Amap Metal `vertexAttributes` 修复补丁。
 
 ### 相机进展
 

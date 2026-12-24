@@ -63,25 +63,34 @@ For serial diagnostics, keep `qcom-usb-debug=1` in [board.toml](board.toml). For
 | Flashlight | ✅ | Works; turns on normally from the Lock Screen. |
 | Sensors | ✅ | Auto-rotation, compass, and auto-brightness work. |
 | Hardware video decoding | ✅ | Hardware-accelerated video playback works. |
+| Face Unlock | ✅ | Works via 2D front OV32C camera (`FuxiFaceID.m` + `FuxiFaceUnlockd.m` + Vision faceprints), with native "Face ID & Passcode" live color circular enrollment preview and centered Lock Screen padlock icon; unlock speed and enrollment flow still being optimized. |
 | Apple ID, App Store and APNs | ✅ | Apple ID sign-in, App Store downloads, app unpacking/re-signing (`fuxi-ldid` supports `-I` identifier & FAT/Universal frameworks) and push notifications work. |
 | App installer | ⚠️ | Built-in Fuxi Installer + AppSync merged and wired into the build; previews and installs unsigned/enterprise/decrypted IPAs, opens and uninstalls user apps; not yet device-verified |
-| Wi-Fi | ✅ | Normal internet usage, connected to 5G Wi-Fi: 972.80 Mbps download, 60.25 Mbps upload. |
+| Wi-Fi | ✅ | Normal internet usage, connected to 5G Wi-Fi (972.80 Mbps down, 60.25 Mbps up); auto-scans saved networks and joins the strongest AP on boot (`FuxiWifiAutoJoin.m`). |
 | USB | ✅ | Serial mode supports logging, rebooting, screenshots and simulated touch input. Apple USB mode connects to 3uTools. |
-| CPU | ✅ | SM8550 3-cluster EPSS dynamic governor, AMP Edge scheduling, and light-load efficiency tuning (`fuxi_cpu_tune=73`). |
-| GPU | ✅ | Merged upstream NativeMetal `24d1597` + PR #83/#92, fixed OpenGL ES (`AppleMetalGLRenderer`) `yInvert` landscape mirroring & `canGenerateMipmapLevels` GPU mipmap crash (Minecraft landscape/touch/3D world verified), up to 120 Hz, and automatic boot shader-cache integrity check. |
-| Control Center | ✅ | Fixed iOS 27 WidgetKit control extensions (Timer, Calculator, Camera, Code Scanner, Screen Recording, Flashlight, etc.). |
+| CPU | ✅ | SM8550 3-cluster EPSS dynamic governor, AMP Edge scheduling, SpringBoard main-thread Prime X3 priority, and light-load efficiency tuning (`fuxi_cpu_tune=73`). |
+| GPU | ✅ | SM8550 DPU INTF_1 hardware VSync + `backboardd` GMEM + upstream NativeMetal `24d1597` + PR #83/#92; fixed OpenGL ES `yInvert` landscape mirroring / mipmap crash (Minecraft verified), Metal `vertexAttributes` reflection (Amap 3D rendering verified), and `MTLPixelFormatRGB8_420_2P` (`540`/`543`) YCbCr channel packing (Camera viewfinder & video playback colors verified), up to 120 Hz, and automatic boot shader-cache integrity check. |
 | GPS | ✅ | Working properly, positioning functional; satellite connectivity pending testing |
-| Camera | ⚠️ | All four cameras have saved HEIC photos on the device. See [camera status](#camera-status). |
-| Weather app | ⚠️ | Froze or crashed after switching to NativeMetal; upstream recorded Weather/GLES fixes in HANDOFF. |
-| Lock Screen Password | ❌ |   |
-| Face Unlock | ❌ |   |
-| Double-tap to Wake | ❌ |   |
-| Lift to Wake | ❌ |   |
+| Weather app | ⚠️ | Froze or crashed after switching to NativeMetal (upstream has Weather/GLES fix records); pending re-test in this repository. |
+| Rootless Root / JB (`/var/jb`) | ✅ | Full Rootless root environment: Procursus (`dpkg`/`apt`), Sileo (with `giveMeRoot`), ElleKit tweak injection (`libfuxi-tweaks.dylib`), `su`/`sudo`/`setuid`, and OpenSSH. |
+| Camera | ⚠️ | All four cameras save HEIC photos; rear zoom extended to 30×; fixed viewfinder/video pink-cyan tint and telephoto/front orientation; 1080p/4K video recording still WIP. See [camera status](#camera-status). |
+| Thermals & Power | ⚠️ | Pending optimization |
+| Double-tap to Wake | ❌ |  |
+| Lift to Wake | ❌ |  |
 | Baseband / SIM | ⚠️ | Merged the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC). Baseband and GNSS default ON (`fuxi-modem=0`, `fuxi-gnss=0` disable them); not yet device-verified in this repository. The `Mav25` `Info.plist` / `Options.plist` must be supplied by the addon under `/private/var/ngpu/baseband-fw/standalone`; the current addon does not carry them, so the ABM firmware path is unverified. |
 
 ✅ works · ⚠️ works in part · ❌ does not work
 
-Other known issues: no randomized Wi-Fi MAC, so Settings shows a privacy warning; lag and frame drops; the front camera image is mirrored; the rear cameras lack full focal range coverage; autofocus/manual focus does not work; video recording runs at a low frame rate.
+Other known issues: no randomized Wi-Fi MAC, so Settings shows a privacy warning; occasional frame drops in some scenarios; high power draw / thermals; 1080p/4K 30/60fps video recording is still WIP.
+
+## Changelog
+
+### 2026-12-23
+- **Lock Screen Passcode support**: Ported `package/jb/FuxiPasscode.m` (inspired by `melvincarroz/ios-hyper`) into `SpringBoard` and `Preferences`, providing software PBKDF2-HMAC-SHA512 passcode storage, Settings setup/change/removal, Lock Screen verification, and `nopin=1` boot-arg recovery.
+- **2D Face Unlock support**: Added `package/jb/FuxiFaceID.m` and `package/jb/FuxiFaceUnlockd.m`, adapting front-camera capture to Xiaomi 13 `AppleCamera` (OV32C RAW10), redirecting Vision CPU faceprint weights via `NSBundle`, persisting `MobileGestalt` `PearlIDCapability`, adding an independent BGGR RAW10 live color circular enrollment preview, and centering the Lock Screen padlock icon (`SBUIProudLockIconView`).
+- **Camera viewfinder & video playback color fix**: Exported `patches/adreno740/fuxi-nm-v2-ycbcr-540-codes.patch` to pack `MTLPixelFormatRGB8_420_2P` (`540`/`543`) as raw `(R=Cr, G=Y, B=Cb, A=1)` codes in `NativeAdrenoMetalV2`, eliminating the pink/cyan tint in Camera viewfinder and Photos video playback.
+- **Rear 30× zoom, orientation & ISP pipeline**: Added `camera/FuxiIspPipeline.h` and `package/jb/FuxiCamAppZoom.m` (with `jbsetup.c` always syncing `kern.fuxi_tweak_procs` on boot) to enable verified 0.5×–30× rear zoom; fixed telephoto (>3.2×) and front OV32C vertical flip, front buffer pool starvation, and VCM CDAF focus; updated `QcomIris` encoder and V57 camera plist sanitization.
+- **Performance tuning, Wi-Fi auto-join & Rootless JB (round707-715)**: tuned `fuxi-perf-strip-dev-overhead.patch` / `fuxi-edge-prime-cpu.patch`; `FuxiWifiAutoJoin.m` scans and joins the strongest saved network on boot; `FuxiJbBoot.m`/`jbsetup.c` with `fuxi-rootless-jb.patch` provide the `/var/jb` Rootless environment (Procursus/Sileo, ElleKit tweak injection, OpenSSH); added `FuxiUicache.m` and the Amap Metal `vertexAttributes` patch.
 
 ### Camera status
 
