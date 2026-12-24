@@ -13,7 +13,7 @@
 
 ## 近期更新 · 基带并入与上游同步
 
-并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。新增内置 **Fuxi 安装器**（`FuxiInstaller.app`）与 UniXNU AppSync 适配：无论 IPA 是否签名，都可像安卓应用安装器一样预览并一键安装。同时合并 Kerfand 上游更新：12GB 机型采用 9.90 GiB 高位内存配置（`owned_memory_outside_reserved` 排除低位段以免 Gunyah 看门狗咬死）、NativeMetal `24d1597`（含 RenderBox 小组件修复、着色器缓存校验）、`fuxi_cpu_tune=73`、UFS 4.0 零拷贝 DMA/8 路流水线（顺序写 2488.9 MB/s）、控制中心小组件修复、120Hz 性能与平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复。最新合并 Kerfand 上游 `c8fe78d`/`792576b`/`692724a`：`fuxi-ldid` 修复 App Store FAT/Universal 重签（支持 `-I` 标识）、SM8550 DPU INTF_1 硬件 VSync、完整 AKS keybag 回调与 `f08daaa` PAC 钩子、OpenGL ES（`AppleMetalGLRenderer`）`yInvert` 与 `canGenerateMipmapLevels` 闪退修复。
+并入 `yigezhong011-ops` 的 iOS 27 实验性基带适配（FuxiModem + COACHZ 桥 + IPA v5.5 + GNSS QMI LOC），基带与 GNSS 在代码中默认开启（`fuxi-modem=0`、`fuxi-gnss=0` 可关闭），`kernel_args` 保持 997 字节不变；本仓库尚未完成基带真机实测。新增内置 **Fuxi 安装器**（`FuxiInstaller.app`）与 UniXNU AppSync 适配：无论 IPA 是否签名，都可像安卓应用安装器一样预览并一键安装。最新合并 Kerfand 上游（Round 707–715）：新增锁屏密码（`FuxiPasscode.m`）、基于前摄 OV32C 的 2D 面容解锁（`FuxiFaceID.m`/`FuxiFaceUnlockd.m`）、Rootless 根权限 `/var/jb`（Procursus/Sileo/ElleKit/OpenSSH，`FuxiJbBoot.m`/`jbsetup.c`/`fuxi-rootless-jb.patch`）、开机 Wi-Fi 自动加入最强已保存热点（`FuxiWifiAutoJoin.m`）、高德地图 Metal `vertexAttributes` 修复、相机 30× 变焦与 YCbCr 540/543 取景器偏色修复，以及性能调优补丁。此前还合并 Kerfand 上游更新：12GB 机型采用 9.90 GiB 高位内存配置（`owned_memory_outside_reserved` 排除低位段以免 Gunyah 看门狗咬死）、NativeMetal `24d1597`（含 RenderBox 小组件修复、着色器缓存校验）、`fuxi_cpu_tune=73`、UFS 4.0 零拷贝 DMA/8 路流水线（顺序写 2488.9 MB/s）、控制中心小组件修复、120Hz 性能与平台睡眠、67W MiPPS 快充及 QcomDwc3 UCSI / ArmCpu platform-sleep 补丁。第 605–620 轮完成 GPS 定位链路与蓝牙、手电筒、文件 App、自动亮度修复。最新合并 Kerfand 上游 `c8fe78d`/`792576b`/`692724a`：`fuxi-ldid` 修复 App Store FAT/Universal 重签（支持 `-I` 标识）、SM8550 DPU INTF_1 硬件 VSync、完整 AKS keybag 回调与 `f08daaa` PAC 钩子、OpenGL ES（`AppleMetalGLRenderer`）`yInvert` 与 `canGenerateMipmapLevels` 闪退修复。
 
 | 模块 | 变化 |
 | --- | --- |
@@ -198,7 +198,7 @@ scripts/package.sh --os $OS --uefi ../uefi-fuxi --edk2 ../uefi-fuxi/Mu_Basecore 
 - `userdata/userdata-root.img`：系统镜像，只在首次安装时用
 - `boot/boot.img`：启动镜像，每次启动都用
 
-这样得到的是基础镜像，GPU 用 `metal2vulkan` 驱动，需要在 `board.toml` 的 `kernel_args` 里加 `gpu-nm=0`。现在默认的 NativeMetal 驱动、传感器服务和 Apple ID 组件要再单独加进去： [scripts/nativemetal/](scripts/nativemetal/)、[scripts/pack-sensord.sh](scripts/pack-sensord.sh)、[HANDOFF-fuxi-ios27.md](HANDOFF-fuxi-ios27.md) 第 5、6 节。
+这样得到的是基础镜像，GPU 用 `metal2vulkan` 驱动，需要在 `board.toml` 的 `kernel_args` 里加 `gpu-nm=0`。现在默认的 NativeMetal 驱动、传感器服务和 Apple ID 组件要再单独加进去： [scripts/nativemetal/](scripts/nativemetal/)、[scripts/pack-sensord.sh](scripts/pack-sensord.sh)。
 
 ### 只改了内核时
 
@@ -258,7 +258,6 @@ python3 fuxi-ctl.py --log ~/fuxi.log reboot-fastboot            # 回到 fastboo
 ## 文档
 
 - [porting.toml](porting.toml)：按硬件部分整理的移植记录
-- [HANDOFF-fuxi-ios27.md](HANDOFF-fuxi-ios27.md)：实现细节、打包、调试与排查
 - [AGENTS.md](AGENTS.md)：参与开发前先读
 - UniXNU 指南：[设备仓库](https://unixnu.com/zh/porting/device-repository) · [移植步骤](https://unixnu.com/zh/porting/steps) · [启动镜像](https://unixnu.com/zh/guide/boot) · [仓库规范](https://unixnu.com/zh/contributing/repository)
 

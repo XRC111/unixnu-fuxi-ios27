@@ -13,7 +13,7 @@
 
 ## Recent updates · baseband merge and upstream sync
 
-This branch merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC); baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them), `kernel_args` stays at 997 bytes, and baseband is not yet device-verified here. It also adds the built-in **Fuxi Installer** (`FuxiInstaller.app`) and the UniXNU AppSync adapter: any IPA, signed or unsigned, can be previewed and installed with one tap like an Android package installer. It also merges upstream Kerfand updates: 12 GB units use the stable 9.90 GiB high-memory layout (`owned_memory_outside_reserved` excludes the low segment to avoid Gunyah watchdog resets), NativeMetal `24d1597` (RenderBox widget fix, shader-cache validation), `fuxi_cpu_tune=73`, UFS 4.0 zero-copy DMA with 8-way pipelining (2488.9 MB/s sequential write), Control Center widget fix, 120Hz performance and platform sleep, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness. The latest Kerfand sync (`c8fe78d`/`792576b`/`692724a`) fixes App Store FAT/Universal re-signing via `fuxi-ldid` (supports `-I` identifier), adds SM8550 DPU INTF_1 hardware VSync, full AKS keybag callbacks with `f08daaa` PAC hooks, and fixes OpenGL ES (`AppleMetalGLRenderer`) `yInvert` mirroring and the `canGenerateMipmapLevels` GPU mipmap crash.
+This branch merges the experimental iOS 27 baseband port from `yigezhong011-ops` (FuxiModem + COACHZ bridge + IPA v5.5 + GNSS QMI LOC); baseband and GNSS default ON in code (`fuxi-modem=0`, `fuxi-gnss=0` disable them), `kernel_args` stays at 997 bytes, and baseband is not yet device-verified here. It also adds the built-in **Fuxi Installer** (`FuxiInstaller.app`) and the UniXNU AppSync adapter: any IPA, signed or unsigned, can be previewed and installed with one tap like an Android package installer. The latest Kerfand sync (rounds 707-715) adds Lock Screen Passcode (`FuxiPasscode.m`), 2D Face Unlock via the front OV32C camera (`FuxiFaceID.m`/`FuxiFaceUnlockd.m`), Rootless `/var/jb` support (Procursus/Sileo/ElleKit/OpenSSH, `FuxiJbBoot.m`/`jbsetup.c`/`fuxi-rootless-jb.patch`), boot-time Wi-Fi auto-join of the strongest saved AP (`FuxiWifiAutoJoin.m`), the Amap Metal `vertexAttributes` fix, camera 30× rear zoom and YCbCr 540/543 viewfinder color fixes, plus performance tuning patches. It also merges upstream Kerfand updates: 12 GB units use the stable 9.90 GiB high-memory layout (`owned_memory_outside_reserved` excludes the low segment to avoid Gunyah watchdog resets), NativeMetal `24d1597` (RenderBox widget fix, shader-cache validation), `fuxi_cpu_tune=73`, UFS 4.0 zero-copy DMA with 8-way pipelining (2488.9 MB/s sequential write), Control Center widget fix, 120Hz performance and platform sleep, 67W MiPPS fast charging, and QcomDwc3 UCSI / ArmCpu platform-sleep driver patches. Rounds 605–620 brought up the GPS chain and fixed Bluetooth, the flashlight, the Files app and auto-brightness. The latest Kerfand sync (`c8fe78d`/`792576b`/`692724a`) fixes App Store FAT/Universal re-signing via `fuxi-ldid` (supports `-I` identifier), adds SM8550 DPU INTF_1 hardware VSync, full AKS keybag callbacks with `f08daaa` PAC hooks, and fixes OpenGL ES (`AppleMetalGLRenderer`) `yInvert` mirroring and the `canGenerateMipmapLevels` GPU mipmap crash.
 
 | Area | Changes |
 | --- | --- |
@@ -198,7 +198,7 @@ The output is in `UniXNU/out/fuxi/$OS/fuxi/`:
 - `userdata/userdata-root.img`: the system image, used for the first installation only
 - `boot/boot.img`: the boot image, used for every start
 
-This is the base image with the `metal2vulkan` GPU driver, which needs `gpu-nm=0` in `kernel_args` of `board.toml`. The NativeMetal driver (the current default), the sensor service and the Apple ID parts are added separately: [scripts/nativemetal/](scripts/nativemetal/), [scripts/pack-sensord.sh](scripts/pack-sensord.sh), [HANDOFF-fuxi-ios27.md](HANDOFF-fuxi-ios27.md) sections 5 and 6 (Chinese).
+This is the base image with the `metal2vulkan` GPU driver, which needs `gpu-nm=0` in `kernel_args` of `board.toml`. The NativeMetal driver (the current default), the sensor service and the Apple ID parts are added separately: [scripts/nativemetal/](scripts/nativemetal/), [scripts/pack-sensord.sh](scripts/pack-sensord.sh).
 
 ### When only the kernel changed
 
@@ -258,7 +258,6 @@ python3 fuxi-ctl.py --log ~/fuxi.log reboot-fastboot            # back to fastbo
 ## Documentation
 
 - [porting.toml](porting.toml): porting record, one area per hardware block
-- [HANDOFF-fuxi-ios27.md](HANDOFF-fuxi-ios27.md): implementation details, packaging, debugging (Chinese)
 - [AGENTS.md](AGENTS.md): read before working on the port
 - UniXNU guides: [device repository](https://unixnu.com/porting/device-repository) · [porting steps](https://unixnu.com/porting/steps) · [boot image](https://unixnu.com/guide/boot) · [repository rules](https://unixnu.com/contributing/repository)
 
