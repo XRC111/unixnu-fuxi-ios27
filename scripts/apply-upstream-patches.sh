@@ -19,8 +19,13 @@ one() {   # NAME DIRECTORY
   fi
   [ -e "$dir/.git" ] || git clone -q "$url" "$dir"
   [ -z "$(git -C "$dir" status --porcelain --ignore-submodules=all --untracked-files=no)" ] || { echo "$dir has local changes: stopped"; exit 1; }
-  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || git -C "$dir" fetch -q "$url" "$base"
-  git -C "$dir" checkout -q "$base"
+  # Disable on-demand recursive submodule fetch: after actions/checkout with
+  # submodules: recursive, fetching a historical base SHA can try to resolve stale
+  # gitlinks left by older superproject commits (e.g. drivers/NativeMetal @ 00de7a59,
+  # a UniXNU main-repo commit rather than a NativeMetal commit) and die on "not our ref".
+  # The explicit submodule update for the UniXNU base below initializes the required pins.
+  git -C "$dir" cat-file -e "$base^{commit}" 2>/dev/null || git -C "$dir" -c fetch.recurseSubmodules=no fetch -q "$url" "$base"
+  git -C "$dir" -c fetch.recurseSubmodules=no checkout -q "$base"
   if [ "$1" = UniXNU ]; then git -C "$dir" submodule update -q --init --recursive; fi
   if [ -z "$patch" ]; then echo "$1 $base"; return; fi
   git -C "$dir" apply --whitespace=nowarn "$patch"
