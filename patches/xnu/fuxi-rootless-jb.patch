@@ -80,13 +80,15 @@
  		return 0;
  	}
  	kauth_cred_t cred;
-@@ -1471,8 +1496,11 @@
+@@ -1471,10 +1496,13 @@
  		if (fuxi_path != NULL) {
  			if (vn_getpath(vp, fuxi_path, &fuxi_plen) == 0 &&
  			    (strncmp(fuxi_path, "/private/var/containers/Bundle/Application/", 43) == 0 ||
--			     strncmp(fuxi_path, "/var/containers/Bundle/Application/", 35) == 0)) {
+ 			     strncmp(fuxi_path, "/var/containers/Bundle/Application/", 35) == 0 ||
+ 			     strncmp(fuxi_path, "/Applications/FuxiInstaller.app/", 32) == 0 ||
+-			     strncmp(fuxi_path, "/private/var/ngpu/applications/FuxiInstaller.app/", 49) == 0)) {
 -				*cs_flags = (*cs_flags | CS_VALID | CS_SIGNED | CS_PLATFORM_BINARY) & ~CS_REQUIRE_LV;
-+			     strncmp(fuxi_path, "/var/containers/Bundle/Application/", 35) == 0 ||
++			     strncmp(fuxi_path, "/private/var/ngpu/applications/FuxiInstaller.app/", 49) == 0 ||
 +			     strncmp(fuxi_path, "/private/var/jb/", 16) == 0 ||
 +			     strncmp(fuxi_path, "/var/jb/", 8) == 0 ||
 +			     strncmp(fuxi_path, "/private/var/ngpu/lib/", 22) == 0)) {
