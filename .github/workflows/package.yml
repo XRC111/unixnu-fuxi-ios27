@@ -21,6 +21,10 @@ on:
         description: "Fast path: skip XNU/UEFI build and only build userdata-root-sparse.img against pinned policies"
         type: boolean
         default: false
+      baseband:
+        description: "Experimental baseband: emit /baseband ADT node (board.toml fuxi-modem=0 also needs removing for modem probe)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,7 +49,10 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          repository: Mrioosts/uefi-fuxi
+          # Kerfand/uefi-fuxi has the dynamic FDT-driven memory map plus FUXI_RAM_GB=8; the
+          # Mrioosts/uefi-fuxi static map declares 0x8C0000000..0xAC2000000 as DRAM (12 GB SKU),
+          # which on an 8 GiB phone exposes physical addresses above the 0x9FA000000 RAM ceiling.
+          repository: Kerfand/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
       - name: apply device upstream patches
@@ -56,6 +63,7 @@ jobs:
         run: |
           UniXNU-fuxi/scripts/apply-upstream-patches.sh
       - name: emit the configured /baseband ADT node
+        if: ${{ inputs.baseband }}
         # UniXNU devicetree.py emits defaults/options/product/buttons; the baseband bridge needs /baseband
         # in the ADT so launchd selects the cellular CommCenter job.
         run: |
@@ -220,7 +228,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr
-          key: fuxi-data-seed-${{ inputs.os }}-119gib-v1
+          # 12 GiB Data fits beside the 15.4 GiB root image in the 32 GiB unixnu partition with
+          # the default 1 GiB log reserve and 4 MiB guard (12 GiB + 15.4 GiB + 1 GiB < 32 GiB).
+          key: fuxi-data-seed-${{ inputs.os }}-12gib-unixnu32-v1
       - name: data seed
         if: ${{ !inputs.root_image_only }}
         working-directory: UniXNU-fuxi
@@ -234,7 +244,7 @@ jobs:
             --os "${{ inputs.os }}" \
             --output "$data_dir/fuxi-data.dbr" \
             --report "$data_dir/fuxi-data.json" \
-            --gib 119 \
+            --gib 12 \
             --reuse \
             --skip-setup \
             --update-defconfig configs/fuxi_defconfig \
@@ -263,6 +273,7 @@ jobs:
         if: ${{ inputs.root_image || inputs.root_image_only }}
         working-directory: UniXNU-fuxi
         run: |
+          df -h
           shopt -s nullglob
           objects=()
           for table in ../UniXNU/out/fuxi/*/*/fuxi-root/*.vroot; do

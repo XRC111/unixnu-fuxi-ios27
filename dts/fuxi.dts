@@ -1,7 +1,7 @@
 /dts-v1/;
 /include/ "sm8550.dtsi"
 
-// Xiaomi 13, 12 GB. Android OS3.0.309.0.WMCCNXM, slot b.
+// Xiaomi 13, 8+256 unit (8 GiB RAM); hardware nodes from the 12 GB donor FDT, DRAM window sized for 8 GiB.
 // Input: /sys/firmware/fdt. SHA-256: b059dc5483af31b8a2ccb07d2631345ebb4ca9ee51d0dbc77c1c7f45451469e7
 // Physical RAM observed at Android entry; UEFI assigns the DarwinBoot window.
 / {
@@ -31,13 +31,11 @@
 
     memory@80000000 {
         device_type = "memory";
-        // Single contiguous XNU handoff window (verified 8 GiB slice 0x8c0004000..0xac0004000
-        // inside the contiguous 9 GiB high DRAM bank 0x8c0000000..0xb00000000 on 12 GB fuxi,
-        // staying 926 MiB below the first high dynamic reservation mem_dump_region@0xafa000000).
-        // Full Android RAM banks: 0x80000000+0xe00000, 0x811d0000+0x56e30000,
-        // 0xd8140000+0x20000, 0xe7cb0000+0x18350000, 0x880000000+0x39d00000,
-        // 0x8b9f00000+0x1e00000, 0x8c0000000+0xc0000000, 0x980000000+0x180000000.
-        reg = <0x8 0xc0004000 0x2 0x00000000>;
+        // 8 GiB SKU high-DRAM span: bank-1-low 0x880000000..0x8BB300000 and bank-1-high
+        // 0x8C0000000..0x9FA000000 exist; above 0x9FA000000 there is no DRAM on 8 GiB.
+        // DarwinBoot places the actual XNU window from UEFI's live map (window-auto) and
+        // reports it in boot_args PhysicalBase/MemorySize.
+        reg = <0x8 0x80000000 0x1 0x74000000>;
     };
 
     reserved-memory {
