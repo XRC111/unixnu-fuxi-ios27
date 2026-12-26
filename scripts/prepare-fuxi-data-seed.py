@@ -23,12 +23,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _naive_utc(v):
+    """Convert aware datetimes to naive UTC for plistlib FMT_BINARY (Python 3.15 plistlib
+    rejects tz-aware datetimes with TypeError: can't subtract offset-naive and offset-aware datetimes)."""
+    if isinstance(v, datetime.datetime):
+        if v.tzinfo is not None:
+            return v.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+        return v
+    if isinstance(v, dict):
+        return {_naive_utc(k): _naive_utc(val) for k, val in v.items()}
+    if isinstance(v, list):
+        return [_naive_utc(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(_naive_utc(x) for x in v)
+    return v
+
+
 def merge(mount: Path, home: str, name: str, values: dict) -> None:
     path = mount / home / 'Library/Preferences' / (name + '.plist')
     path.parent.mkdir(parents=True, exist_ok=True)
     content = plistlib.loads(path.read_bytes()) if path.is_file() else {}
     content.update(values)
-    path.write_bytes(plistlib.dumps(content, fmt=plistlib.FMT_BINARY))
+    path.write_bytes(plistlib.dumps(_naive_utc(content), fmt=plistlib.FMT_BINARY))
     path.chmod(0o644)
 
 

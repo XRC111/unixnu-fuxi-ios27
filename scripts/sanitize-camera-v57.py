@@ -11,11 +11,25 @@ Modeled on upstream iola1999/hackios-xnu-userland mkcameraresources.py and Redwo
     /System/Library/PrivateFrameworks/CMCapture.framework/V57 via bindfs before launchd.
 """
 import argparse
+import datetime
 import json
 import plistlib
 import shutil
 import tempfile
 from pathlib import Path
+
+
+def _naive_utc(v):
+    """Normalize aware datetimes to naive UTC before binary plist dumps (Python 3.15 plistlib)."""
+    if isinstance(v, datetime.datetime):
+        return v.astimezone(datetime.timezone.utc).replace(tzinfo=None) if v.tzinfo is not None else v
+    if isinstance(v, dict):
+        return {_naive_utc(k): _naive_utc(val) for k, val in v.items()}
+    if isinstance(v, list):
+        return [_naive_utc(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(_naive_utc(x) for x in v)
+    return v
 
 ISP_FEATURES = frozenset((
     "SmartStyleRenderingSupported",
@@ -238,7 +252,7 @@ def sanitize_dir(source: Path, output: Path, path_b1: bool = True):
             b1_hits.extend(apply_path_b1(cleaned, src.name))
         audit_sanitized(cleaned, src.name, path_b1=path_b1)
         if cleaned != orig:
-            out_bytes = plistlib.dumps(cleaned, fmt=plistlib.FMT_BINARY)
+            out_bytes = plistlib.dumps(_naive_utc(cleaned), fmt=plistlib.FMT_BINARY)
             modified_count += 1
         else:
             out_bytes = raw
