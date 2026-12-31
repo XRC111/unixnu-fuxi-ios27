@@ -269,6 +269,31 @@ jobs:
             --gpu-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --data-ramdisk "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/fuxi-root/fuxi-data.dbr"
           cp "$RUNNER_TEMP/gpuaddon.json" "../UniXNU/out/fuxi/${{ inputs.os }}/fuxi/gpuaddon.json"
+      - name: normalize boot.img ARM64 kernel header (in-place shim)
+        if: ${{ !inputs.root_image_only }}
+        run: |
+          # Kerfand/uefi-fuxi's in-place shim emits a nonstandard ARM64 Image header:
+          # text_offset=FD_BASE, image_size=FD_SIZE+0x1000 (excludes the 192 MiB payload volume),
+          # flags=0. fuxi's ABL accepted "fastboot boot" (Booting OKAY) but stayed in fastboot.
+          # Patch it to the layout the previously bootable build used: text_offset=0,
+          # image_size=kernel_size (whole shim+FD+payload), flags=0xa (4K pages, anywhere).
+          python3 - <<'PY'
+          import glob, struct
+          hits = glob.glob('UniXNU/out/fuxi/*/*/boot/boot.img')
+          assert hits, 'no boot.img found'
+          for p in hits:
+              b = bytearray(open(p, 'rb').read())
+              assert b[:8] == b'ANDROID!' and struct.unpack_from('<I', b, 40)[0] == 4, p
+              ks = struct.unpack_from('<I', b, 8)[0]
+              off = 4096  # kernel starts right after the v4 header page
+              t, sz, fl = struct.unpack_from('<QQQ', b, off + 8)
+              if (t, sz, fl) != (0, ks, 0xa):
+                  print(f'{p}: text_offset={t:#x} image_size={sz:#x} flags={fl:#x} -> (0, {ks:#x}, 0xa)')
+                  struct.pack_into('<QQQ', b, off + 8, 0, ks, 0xa)
+                  open(p, 'wb').write(b)
+              else:
+                  print(f'{p}: header already normalized')
+          PY
       - name: root image
         if: ${{ inputs.root_image || inputs.root_image_only }}
         working-directory: UniXNU-fuxi
