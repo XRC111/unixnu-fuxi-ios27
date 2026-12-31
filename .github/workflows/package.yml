@@ -49,10 +49,11 @@ jobs:
           submodules: recursive
       - uses: actions/checkout@v4
         with:
-          # Kerfand/uefi-fuxi has the dynamic FDT-driven memory map plus FUXI_RAM_GB=8; the
-          # Mrioosts/uefi-fuxi static map declares 0x8C0000000..0xAC2000000 as DRAM (12 GB SKU),
-          # which on an 8 GiB phone exposes physical addresses above the 0x9FA000000 RAM ceiling.
-          repository: Kerfand/uefi-fuxi
+          # UniXNU/uefi-fuxi (formerly Kerfand/uefi-fuxi) has the dynamic FDT-driven memory map
+          # plus FUXI_RAM_GB=8; the Mrioosts/uefi-fuxi static map declares
+          # 0x8C0000000..0xAC2000000 as DRAM (12 GB SKU), which on an 8 GiB phone exposes
+          # physical addresses above the 0x9FA000000 RAM ceiling.
+          repository: UniXNU/uefi-fuxi
           path: uefi-fuxi
           submodules: recursive
       - name: apply device upstream patches
@@ -272,7 +273,7 @@ jobs:
       - name: normalize boot.img ARM64 kernel header (in-place shim)
         if: ${{ !inputs.root_image_only }}
         run: |
-          # Kerfand/uefi-fuxi's in-place shim emits a nonstandard ARM64 Image header:
+          # UniXNU/uefi-fuxi's in-place shim emits a nonstandard ARM64 Image header:
           # text_offset=FD_BASE, image_size=FD_SIZE+0x1000 (excludes the 192 MiB payload volume),
           # flags=0. fuxi's ABL accepted "fastboot boot" (Booting OKAY) but stayed in fastboot.
           # Patch it to the layout the previously bootable build used: text_offset=0,
