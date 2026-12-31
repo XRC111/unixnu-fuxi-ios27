@@ -1,4 +1,4 @@
-# UniXNU: changes against https://github.com/Kerfand/UniXNU.git @ d66ba90aa0c596e52a6e7435b9075753f29d3bf7 (merge-base with origin/main)
+# UniXNU: changes against https://github.com/Mrioosts/UniXNU.git @ d66ba90aa0c596e52a6e7435b9075753f29d3bf7 (merge-base with origin/main)
 # apply: git -C <checkout of d66ba90aa0c596e52a6e7435b9075753f29d3bf7> apply UniXNU.patch
 diff --git a/.github/fuxi/fileset-fuxi-24A446-symbols.json b/.github/fuxi/fileset-fuxi-24A446-symbols.json
 index 4470f31..a905b18 100644
