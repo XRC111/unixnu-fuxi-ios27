@@ -198,7 +198,7 @@ scripts/package.sh --os $OS --uefi ../uefi-fuxi --edk2 ../uefi-fuxi/Mu_Basecore 
 - `userdata/userdata-root.img`：系统镜像，只在首次安装时用
 - `boot/boot.img`：启动镜像，每次启动都用
 
-这样得到的是基础镜像，GPU 默认用 `metal2vulkan` 驱动（`GpuPowerProbe` 的 `gpu-nm` 默认已为 0，与 CI 打包的 `NativeAdrenoMetal.bundle` 匹配）。现在默认的 NativeMetal 驱动、传感器服务和 Apple ID 组件要再单独加进去： [scripts/nativemetal/](scripts/nativemetal/)、[scripts/pack-sensord.sh](scripts/pack-sensord.sh)。
+这样得到的是基础镜像，GPU 默认用 `metal2vulkan` 驱动（`GpuPowerProbe` 的 `gpu-nm` 默认已为 0，与 CI 打包的 `NativeAdrenoMetal.bundle` 匹配）。CI 的 `package.yml` 还会尝试额外构建并打包 **NativeMetal** 插件 `NativeAdrenoMetalNM.bundle`（若 NativeMetal 编译失败则自动跳过、不影响 m2v 镜像）：两个插件同时存在时，启动参数 `gpu-nm=1` 即可切换到原生 AIR→ir3 的 NativeMetal 驱动（液态玻璃材质路径与 m2v 转译不同），默认 `gpu-nm=0` 仍走 m2v。另外默认给 `backboardd` 注入 `CA_DISABLE_ASYNCHRONOUS=1`（启动参数 `ca-disable-async=0` 可关闭），修复非 Metal 回退上下文绘制异步图层时 QuartzCore `ogl-context.cpp` `push_surface`（`found != slist->end ()`）断言崩溃导致的 respring 与整机重启。传感器服务和 Apple ID 组件说明见 [scripts/nativemetal/](scripts/nativemetal/)、[scripts/pack-sensord.sh](scripts/pack-sensord.sh)。
 
 ### 只改了内核时
 

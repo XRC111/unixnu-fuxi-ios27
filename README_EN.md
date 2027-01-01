@@ -198,7 +198,7 @@ The output is in `UniXNU/out/fuxi/$OS/fuxi/`:
 - `userdata/userdata-root.img`: the system image, used for the first installation only
 - `boot/boot.img`: the boot image, used for every start
 
-This is the base image with the `metal2vulkan` GPU driver (`gpu-nm` now defaults to 0 in `GpuPowerProbe` to match the CI-packed `NativeAdrenoMetal.bundle`). The NativeMetal driver (the current default), the sensor service and the Apple ID parts are added separately: [scripts/nativemetal/](scripts/nativemetal/), [scripts/pack-sensord.sh](scripts/pack-sensord.sh).
+This is the base image with the `metal2vulkan` GPU driver (`gpu-nm` defaults to 0 in `GpuPowerProbe` to match `NativeAdrenoMetal.bundle`). CI `package.yml` also attempts to build and pack **NativeMetal** as `NativeAdrenoMetalNM.bundle` (falls back to m2v-only cleanly if that build fails): when both bundles are present, boot-arg `gpu-nm=1` switches to the native AIR->ir3/PM4 NativeMetal driver (different Liquid Glass material pipeline from m2v), while default `gpu-nm=0` stays on m2v. CI also injects `CA_DISABLE_ASYNCHRONOUS=1` into `backboardd` by default (`ca-disable-async=0` disables it) to fix QuartzCore `ogl-context.cpp` `push_surface` (`found != slist->end ()`) aborts caused by asynchronous layers drawn in a non-linking fallback context (resprings and launchd critical-crash reboots). Sensor service and Apple ID components are added separately: [scripts/nativemetal/](scripts/nativemetal/), [scripts/pack-sensord.sh](scripts/pack-sensord.sh).
 
 ### When only the kernel changed
 

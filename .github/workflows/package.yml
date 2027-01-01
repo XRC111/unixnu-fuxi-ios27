@@ -188,7 +188,8 @@ jobs:
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
-            --appsync
+            --appsync \
+            --nativemetal
       - name: save appsync signer cache
         if: success() && !inputs.root_image_only && steps.appsync-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

@@ -34,7 +34,13 @@ static const char lite_jobs[] =
  "com.apple.airplayd,"  /* fuxi r316: SIGSEGV respawn loop (~13 per boot), no AirPlay hardware path */
  /* CI/minimal builds omit the patched QcaBluetooth bluetoothd/QcaBTType0 and firmware (external Apple inputs):
   * stock 24A446 bluetoothd then segfaults on every respawn (SIGSEGV every ~20 s with ReportCrash/corpse churn). */
- "com.apple.bluetoothd";
+ "com.apple.bluetoothd,"
+ /* Qualcomm SM8550 has no Apple NVRAM controller: legacy writeXPRAM returns kIOReturnUnsupported, so
+  * /usr/libexec/devicerecoverytool fatalErrors (Trace/BPT trap: 5) setting one-time-boot-command during
+  * launchd's "rebooting due to critical process crashes" path and leaves the device stuck in half-shutdown
+  * (battery reads -999999, kernel still ticking but userspace shut down). Disabling it in disabled.plist
+  * lets launchd proceed directly to hardware reset on critical-process reboot. */
+ "com.apple.devicerecoverytool";
 
 static char policy[4096], jobs[200], enable_jobs[200];
 volatile int sheng_watchdog_policy_status = -1;
@@ -71,6 +77,38 @@ static int append_job_state(const char **cursor, int disabled) {
 
 static int append_job(const char **cursor) { return append_job_state(cursor, 1); }
 
+static void prepare_metal_cache_dirs(proc_t p, uint64_t scratch) {
+ static const char *const parents[] = {
+  "/private/var/mobile",
+  "/private/var/mobile/Library",
+  "/private/var/mobile/Library/Caches"
+ };
+ static const char *const dirs[] = {
+  "/private/var/mobile/Library/Caches/org.unixnu.metal",
+  "/private/var/mobile/Library/Caches/org.unixnu.metal/NativeAdrenoMetalV2-air-cache",
+  "/private/var/mobile/Library/Caches/org.unixnu.metal/cameracaptured-air-cache"
+ };
+ int32_t result = 0;
+ for (unsigned i = 0; i < sizeof(parents) / sizeof(parents[0]); ++i) {
+  if (copyout(parents[i], scratch, strlen(parents[i]) + 1)) continue;
+  struct mkdir_args md = {.path = scratch, .mode = 0755};
+  mkdir(p, &md, &result);
+ }
+ for (unsigned i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i) {
+  if (copyout(dirs[i], scratch, strlen(dirs[i]) + 1)) continue;
+  struct mkdir_args md = {.path = scratch, .mode = 0777};
+  mkdir(p, &md, &result);
+  struct open_args op = {.path = scratch, .flags = O_RDONLY | O_NOFOLLOW, .mode = 0};
+  if (open(p, &op, &result) == 0) {
+   int fd = result;
+   struct fchmod_args fcm = {.fd = fd, .mode = 0777};
+   fchmod(p, &fcm, &result);
+   struct close_args cl = {.fd = fd};
+   sys_close(p, &cl, &result);
+  }
+ }
+}
+
 int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  fuxi_hwdt_start();
  proc_t p = process;
@@ -95,6 +133,9 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  PE_parse_boot_argn("setup", &setup, sizeof(setup));
  PE_parse_boot_argn("data-reset", &reset, sizeof(reset));
  if (reset == 2) setup = 1;
+ /* fuxi-sensord is not shipped in CI/minimal builds (it normally chmods this dir); pre-create NativeMetal's
+  * shader cache tree with mode 0777 so backboardd (uid 501) can cache compiled shaders across boots. */
+ prepare_metal_cache_dirs(p, scratch);
  if (setup == 1 && (error = sheng_boot_setup_reset(p, scratch))) {
   sheng_watchdog_policy_status = error;
   printf("fuxi setup flags reset failed: %d\n", error);

@@ -950,6 +950,7 @@ def main():
     parser.add_argument('--output-trust', type=Path, required=True, help='Output owner trust bundle path')
     parser.add_argument('--target', choices=('ios27', 'ios', 'macos27'), default='ios27')
     parser.add_argument('--wifi', action='store_true', help='Bundle signed unixnu-wpa_supplicant, WCN7850 firmware, and merged launchd cache')
+    parser.add_argument('--nativemetal', action='store_true', help='Also build UniXNU NativeMetal as NativeAdrenoMetalNM.bundle alongside m2v NativeAdrenoMetal.bundle (gpu-nm=1 selects it at boot)')
     parser.add_argument('--appsync', action='store_true', help='Bundle the UniXNU AppSync adapter for unsigned IPAs and the built-in FuxiInstaller.app under applications/')
     parser.add_argument('--os', default='ios-27.0.1-24A446-v57ap', help='OS profile name for OS asset extraction (--wifi / --appsync)')
     parser.add_argument('--os-launchd-plist', type=Path, default=None, help='Cached original System/Library/xpc/launchd.plist path')
@@ -1056,6 +1057,7 @@ def main():
     wifi_cache_report = None
     appsync_report = None
     installer_report = None
+    nativemetal_report = None
     need_appsync = args.appsync and args.target != 'macos27'
     with tempfile.TemporaryDirectory(prefix='fuxi-gpu-addon-', dir=out_addon.parent) as td:
         work = Path(td)
@@ -1147,6 +1149,39 @@ def main():
                 check=True,
             )
             candidate_addon = installer_addon
+        if args.nativemetal and args.target in ('ios27', 'ios'):
+            # Build NativeMetal (AIR -> NIR -> ir3/PM4 direct, no Vulkan) as an optional second plugin bundle.
+            # Failures are logged and skipped so the verified m2v bundle build never regresses.
+            nm_out_dir = work / 'nm-out'
+            try:
+                r_nm = subprocess.run(
+                    [sys.executable, str(device / 'scripts/build-fuxi-nativemetal.py'),
+                     '--unixnu', str(unixnu), '--out-dir', str(nm_out_dir)],
+                    cwd=str(device), capture_output=True, text=True, timeout=1800,
+                )
+                print('--- build-fuxi-nativemetal.py stdout (tail) ---')
+                print(r_nm.stdout[-4000:])
+                if r_nm.stderr:
+                    print('--- build-fuxi-nativemetal.py stderr (tail) ---')
+                    print(r_nm.stderr[-6000:])
+                nm_bundle = nm_out_dir / 'NativeAdrenoMetalNM.bundle'
+                if r_nm.returncode == 0 and (nm_bundle / 'NativeAdrenoMetal').is_file():
+                    nm_addon = work / 'gpuaddon-with-nativemetal.bin'
+                    subprocess.run(
+                        [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                         str(candidate_addon), str(nm_addon),
+                         'addons/NativeAdrenoMetalNM.bundle', str(nm_bundle)],
+                        cwd=unixnu, check=True,
+                    )
+                    candidate_addon = nm_addon
+                    nativemetal_report = {'bundled': True, 'bundle_prefix': 'addons/NativeAdrenoMetalNM.bundle'}
+                    print('NATIVE_METAL_PACK_OK: bundled NativeAdrenoMetalNM.bundle (select via gpu-nm=1)')
+                else:
+                    nativemetal_report = {'bundled': False, 'returncode': r_nm.returncode}
+                    print('NATIVE_METAL_PACK_SKIPPED: NativeMetal build failed; keeping m2v-only addon')
+            except Exception as exc:
+                nativemetal_report = {'bundled': False, 'error': str(exc)}
+                print(f'NATIVE_METAL_PACK_SKIPPED: exception {exc}')
         hashes = mod.addon_hashes(candidate_addon, work / 'addon', system_executables=system_executables or None)
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
@@ -1175,6 +1210,8 @@ def main():
         report['appsync'] = appsync_report
     if installer_report is not None:
         report['installer_app'] = installer_report
+    if nativemetal_report is not None:
+        report['native_metal'] = nativemetal_report
     out_addon.with_suffix('.json').write_text(json.dumps(report, indent=2) + '\n')
     layers = 'GPU+WiFi' + ('+AppSync+InstallerApp' if appsync_report is not None else '')
     print(f'PASS: fuxi {layers} addon ({out_addon.stat().st_size} bytes) + owner trust ({len(hashes)} CDHashes)')

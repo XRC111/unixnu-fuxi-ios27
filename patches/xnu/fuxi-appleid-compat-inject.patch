@@ -81,7 +81,7 @@ index 2467b24..a7f393b 100644
  	/* Copy in arguments/environment from the old process */
  	error = exec_extract_strings(imgp);
  	if (error) {
-@@ -6897,6 +6948,50 @@ exec_extract_strings(struct image_params *imgp)
+@@ -6897,6 +6948,93 @@ exec_extract_strings(struct image_params *imgp)
  		imgp->ip_envc++;
  	}
  
@@ -129,10 +129,53 @@ index 2467b24..a7f393b 100644
 +		imgp->ip_envc++;
 +	}
 +
++\tif (imgp->ip_vp != NULL) {
++\t\tstatic int fuxi_ca_disable_async = -1;
++\t\tint en = __atomic_load_n(&fuxi_ca_disable_async, __ATOMIC_RELAXED);
++\t\tif (en < 0) {
++\t\t\tuint32_t v = 1;
++\t\t\tPE_parse_boot_argn("ca-disable-async", &v, sizeof(v));
++\t\t\ten = (v != 0) ? 1 : 0;
++\t\t\t__atomic_store_n(&fuxi_ca_disable_async, en, __ATOMIC_RELAXED);
++\t\t}
++\t\tif (en) {
++\t\t\tchar *fpath = zalloc(ZV_NAMEI);
++\t\t\tint flen = MAXPATHLEN;
++\t\t\tif (fpath != NULL) {
++\t\t\t\tif (vn_getpath(imgp->ip_vp, fpath, &flen) == 0 && strcmp(fpath, "/usr/libexec/backboardd") == 0) {
++\t\t\t\t\tstatic const char key[] = "CA_DISABLE_ASYNCHRONOUS=";
++\t\t\t\t\tstatic const char kv[] = "CA_DISABLE_ASYNCHRONOUS=1";
++\t\t\t\t\tbool already = false;
++\t\t\t\t\tchar *ep = imgp->ip_endargv;
++\t\t\t\t\twhile (ep && (user_addr_t)(uintptr_t)ep < imgp->ip_strendp) {
++\t\t\t\t\t\tif (strncmp(ep, key, sizeof(key) - 1) == 0) { already = true; break; }
++\t\t\t\t\t\tep += strlen(ep) + 1;
++\t\t\t\t\t}
++\t\t\t\t\tif (!already) {
++\t\t\t\t\t\terror = exec_add_user_string(imgp, CAST_USER_ADDR_T(kv), UIO_SYSSPACE, TRUE);
++\t\t\t\t\t\tif (error) {
++\t\t\t\t\t\t\tzfree(ZV_NAMEI, fpath);
++\t\t\t\t\t\t\tgoto bad;
++\t\t\t\t\t\t}
++\t\t\t\t\t\tif (imgp->ip_argspace < new_ptr_size) {
++\t\t\t\t\t\t\terror = E2BIG;
++\t\t\t\t\t\t\tzfree(ZV_NAMEI, fpath);
++\t\t\t\t\t\t\tgoto bad;
++\t\t\t\t\t\t}
++\t\t\t\t\t\timgp->ip_argspace -= new_ptr_size;
++\t\t\t\t\t\timgp->ip_envc++;
++\t\t\t\t\t\tprintf("fuxi-ca-env: set CA_DISABLE_ASYNCHRONOUS=1 for backboardd\n");
++\t\t\t\t\t}
++\t\t\t\t}
++\t\t\t\tzfree(ZV_NAMEI, fpath);
++\t\t\t}
++\t\t}
++\t}
++
  	/* Save space for envv[] NULL terminator */
  	if (imgp->ip_argspace < new_ptr_size) {
  		error = E2BIG;
-@@ -8791,6 +8886,20 @@ done:
+@@ -8791,6 +8929,20 @@ done:
  		}
  	}
  
@@ -157,7 +200,7 @@ diff --git a/bsd/sys/imgact.h b/bsd/sys/imgact.h
 index c5028e4..53482ed 100644
 --- a/bsd/sys/imgact.h
 +++ b/bsd/sys/imgact.h
-@@ -133,6 +133,7 @@ struct image_params {
+@@ -133,6 +176,7 @@ struct image_params {
  	uint64_t ip_dyld_fsobjid;
  	uint64_t ip_inherited_jop_pid;
  	unsigned int    ip_flags2;              /* extended image flags */
@@ -169,7 +212,7 @@ diff --git a/bsd/sys/proc_internal.h b/bsd/sys/proc_internal.h
 index 22a54a7..8d70281 100644
 --- a/bsd/sys/proc_internal.h
 +++ b/bsd/sys/proc_internal.h
-@@ -551,6 +551,7 @@ struct proc {
+@@ -551,6 +594,7 @@ struct proc {
  #define P_LRAGE_VNODES  0x00400000
  #define P_LREGISTER     0x00800000      /* thread start fns registered  */
  #define P_LVMRSRCOWNER  0x01000000      /* can handle the resource ownership of  */
@@ -181,7 +224,7 @@ diff --git a/security/mac_base.c b/security/mac_base.c
 index 9f90247..ad40ab0 100644
 --- a/security/mac_base.c
 +++ b/security/mac_base.c
-@@ -1614,6 +1614,22 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
+@@ -1614,6 +1657,22 @@ __mac_syscall(proc_t p, struct __mac_syscall_args *uap, int *retv __unused)
  	}
  
  done:
