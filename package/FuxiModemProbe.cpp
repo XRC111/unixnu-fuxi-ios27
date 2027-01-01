@@ -3090,6 +3090,15 @@ failed:
 
 }  // namespace
 
+/* fuxi: gOwner storage is lazily allocated on first access in ownerStorage() (8.5 KB on the heap).
+ * If the first gOwner access comes from ipccIrq (hard IRQ context via fuxi_modem_ipcc_id), that lazy
+ * IOMallocZero runs inside zalloc with interrupts/preemption disabled and panics. Export a thread-context
+ * preallocator so AdspProbe can allocate it before attaching the shared IPCC interrupt. */
+extern "C" void fuxi_modem_owner_prealloc(void)
+{
+    (void)ownerStorage();
+}
+
 /* The modem's RMTFS buffer, handed to three owners.
  *
  * The buffer is the one the modem moves its files' sectors through, and the modem cannot reach it

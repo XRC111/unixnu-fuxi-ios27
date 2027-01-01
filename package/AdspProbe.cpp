@@ -831,10 +831,14 @@ static void fuxiAdspLog(void *, wait_result_t) {
     }
 }
 
+extern "C" __attribute__((weak)) void fuxi_modem_owner_prealloc(void);
 extern "C" void sheng_adsp_probe(void) {
     unsigned mode = 0;
     if (!PE_parse_boot_argn("adsp", &mode, sizeof mode)) mode = 2;   // fuxi round 33: load
     if (!mode || native_adsp_stats[0]) return;
+    /* Preallocate gOwner in this kernel thread before adspThread attaches ipccIrq: otherwise the first
+     * modem doorbell in IRQ context would run ownerStorage()'s lazy IOMallocZero inside the ISR. */
+    if (&fuxi_modem_owner_prealloc) fuxi_modem_owner_prealloc();
     gClientLock = IOLockAlloc();
     if (gClientLock && mode >= 2) sheng_qrtr_start();  // the router link registers before the DSP can open it
     thread_t thread = nullptr;

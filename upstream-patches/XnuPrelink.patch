@@ -1,7 +1,7 @@
 # XnuPrelink: changes against https://github.com/UniXNU/XnuPrelink.git @ 6f4a567bdff9003046382b5b005df9044e24b931
-# Local fuxi adaptations after the reviewed upstream integration.
+# Local fuxi adaptations: XnuPrelink fixes for deferred native __DATA layout.
 diff --git a/fileset_layout.py b/fileset_layout.py
-index 0c5a57d..d21d94c 100644
+index 0c5a57d..678aa9d 100644
 --- a/fileset_layout.py
 +++ b/fileset_layout.py
 @@ -140,11 +140,7 @@ class Layout:
@@ -17,7 +17,20 @@ index 0c5a57d..d21d94c 100644
          self.roots.pop('__TEXT_BOOT_EXEC', None)
          code['size'] = code['filesize'] = code_end - code['va']
          data_deferred = self.place_data()
-@@ -327,7 +323,8 @@ class Layout:
+@@ -181,7 +177,11 @@ class Layout:
+                 continue
+             if segment['size']:
+                 raise ValueError(f'Unclassified native segment {segment["name"]}')
+-            address = self.end('__DATA') if segment['name'] == '__PRELINK_DATA' else self.end('__KLD')
++            # __PRELINK_DATA must stay inside the root __DATA mapping (XNU arm_vm_init asserts
++            # segKCDATAB <= segPRELINKDATAB and derives segSizePRELINKDATA from segKCDATAB). When native
++            # __DATA is deferred into __NATIVE_DATA, placements['__DATA'] names the deferred segment,
++            # not the root mapping, so anchor the marker to root __DATA rather than end('__DATA').
++            address = self.roots['__DATA']['va'] if segment['name'] == '__PRELINK_DATA' else self.end('__KLD')
+             self.reserve(segment['name'], address)
+         self.size = self.cursor
+         self.validate()
+@@ -327,7 +327,8 @@ class Layout:
                          if text_start_page < occ_end_page and occ_start_page < text_end_page:
                              raise ValueError('Native __TEXT shares a kernel page with a retained segment')
              if any(begin < e and b < end for b, e in self.occupied + placed):
