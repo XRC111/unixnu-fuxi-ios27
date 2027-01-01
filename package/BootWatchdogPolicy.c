@@ -31,7 +31,10 @@ static const char lite_jobs[] =
  "com.apple.fskitd,com.apple.fskit.fskitd,com.apple.FSKit.fskitd,com.apple.pfd,com.apple.nearbyd,com.apple.mobile.backupd,com.apple.backupd,com.apple.lskdd,"
  "com.apple.momentsd,com.apple.adprivacyd,com.apple.fitnesscoachingd,com.apple.metrickitd,com.apple.symptomsd-diag,com.apple.ASPCarryLog,"
  /* fuxi r404: org.unixnu.fuxi.logdump runs: it is the sensor service now; its os_log relay needs etc/logdump/relay in the add-on */
- "com.apple.airplayd";   /* fuxi r316: SIGSEGV respawn loop (~13 per boot), no AirPlay hardware path */
+ "com.apple.airplayd,"  /* fuxi r316: SIGSEGV respawn loop (~13 per boot), no AirPlay hardware path */
+ /* CI/minimal builds omit the patched QcaBluetooth bluetoothd/QcaBTType0 and firmware (external Apple inputs):
+  * stock 24A446 bluetoothd then segfaults on every respawn (SIGSEGV every ~20 s with ReportCrash/corpse churn). */
+ "com.apple.bluetoothd";
 
 static char policy[4096], jobs[200], enable_jobs[200];
 volatile int sheng_watchdog_policy_status = -1;
