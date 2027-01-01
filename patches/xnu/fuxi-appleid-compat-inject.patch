@@ -129,48 +129,48 @@ index 2467b24..a7f393b 100644
 +		imgp->ip_envc++;
 +	}
 +
-+\tif (imgp->ip_vp != NULL) {
-+\t\tstatic int fuxi_ca_disable_async = -1;
-+\t\tint en = __atomic_load_n(&fuxi_ca_disable_async, __ATOMIC_RELAXED);
-+\t\tif (en < 0) {
-+\t\t\tuint32_t v = 1;
-+\t\t\tPE_parse_boot_argn("ca-disable-async", &v, sizeof(v));
-+\t\t\ten = (v != 0) ? 1 : 0;
-+\t\t\t__atomic_store_n(&fuxi_ca_disable_async, en, __ATOMIC_RELAXED);
-+\t\t}
-+\t\tif (en) {
-+\t\t\tchar *fpath = zalloc(ZV_NAMEI);
-+\t\t\tint flen = MAXPATHLEN;
-+\t\t\tif (fpath != NULL) {
-+\t\t\t\tif (vn_getpath(imgp->ip_vp, fpath, &flen) == 0 && strcmp(fpath, "/usr/libexec/backboardd") == 0) {
-+\t\t\t\t\tstatic const char key[] = "CA_DISABLE_ASYNCHRONOUS=";
-+\t\t\t\t\tstatic const char kv[] = "CA_DISABLE_ASYNCHRONOUS=1";
-+\t\t\t\t\tbool already = false;
-+\t\t\t\t\tchar *ep = imgp->ip_endargv;
-+\t\t\t\t\twhile (ep && (user_addr_t)(uintptr_t)ep < imgp->ip_strendp) {
-+\t\t\t\t\t\tif (strncmp(ep, key, sizeof(key) - 1) == 0) { already = true; break; }
-+\t\t\t\t\t\tep += strlen(ep) + 1;
-+\t\t\t\t\t}
-+\t\t\t\t\tif (!already) {
-+\t\t\t\t\t\terror = exec_add_user_string(imgp, CAST_USER_ADDR_T(kv), UIO_SYSSPACE, TRUE);
-+\t\t\t\t\t\tif (error) {
-+\t\t\t\t\t\t\tzfree(ZV_NAMEI, fpath);
-+\t\t\t\t\t\t\tgoto bad;
-+\t\t\t\t\t\t}
-+\t\t\t\t\t\tif (imgp->ip_argspace < new_ptr_size) {
-+\t\t\t\t\t\t\terror = E2BIG;
-+\t\t\t\t\t\t\tzfree(ZV_NAMEI, fpath);
-+\t\t\t\t\t\t\tgoto bad;
-+\t\t\t\t\t\t}
-+\t\t\t\t\t\timgp->ip_argspace -= new_ptr_size;
-+\t\t\t\t\t\timgp->ip_envc++;
-+\t\t\t\t\t\tprintf("fuxi-ca-env: set CA_DISABLE_ASYNCHRONOUS=1 for backboardd\n");
-+\t\t\t\t\t}
-+\t\t\t\t}
-+\t\t\t\tzfree(ZV_NAMEI, fpath);
-+\t\t\t}
-+\t\t}
-+\t}
++	if (imgp->ip_vp != NULL) {
++		static int fuxi_ca_disable_async = -1;
++		int en = __atomic_load_n(&fuxi_ca_disable_async, __ATOMIC_RELAXED);
++		if (en < 0) {
++			uint32_t v = 1;
++			PE_parse_boot_argn("ca-disable-async", &v, sizeof(v));
++			en = (v != 0) ? 1 : 0;
++			__atomic_store_n(&fuxi_ca_disable_async, en, __ATOMIC_RELAXED);
++		}
++		if (en) {
++			char *fpath = zalloc(ZV_NAMEI);
++			int flen = MAXPATHLEN;
++			if (fpath != NULL) {
++				if (vn_getpath(imgp->ip_vp, fpath, &flen) == 0 && strcmp(fpath, "/usr/libexec/backboardd") == 0) {
++					static const char key[] = "CA_DISABLE_ASYNCHRONOUS=";
++					static const char kv[] = "CA_DISABLE_ASYNCHRONOUS=1";
++					bool already = false;
++					char *ep = imgp->ip_endargv;
++					while (ep && (user_addr_t)(uintptr_t)ep < imgp->ip_strendp) {
++						if (strncmp(ep, key, sizeof(key) - 1) == 0) { already = true; break; }
++						ep += strlen(ep) + 1;
++					}
++					if (!already) {
++						error = exec_add_user_string(imgp, CAST_USER_ADDR_T(kv), UIO_SYSSPACE, TRUE);
++						if (error) {
++							zfree(ZV_NAMEI, fpath);
++							goto bad;
++						}
++						if (imgp->ip_argspace < new_ptr_size) {
++							error = E2BIG;
++							zfree(ZV_NAMEI, fpath);
++							goto bad;
++						}
++						imgp->ip_argspace -= new_ptr_size;
++						imgp->ip_envc++;
++						printf("fuxi-ca-env: set CA_DISABLE_ASYNCHRONOUS=1 for backboardd\n");
++					}
++				}
++				zfree(ZV_NAMEI, fpath);
++			}
++		}
++	}
 +
  	/* Save space for envv[] NULL terminator */
  	if (imgp->ip_argspace < new_ptr_size) {
