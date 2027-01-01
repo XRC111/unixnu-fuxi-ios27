@@ -198,7 +198,7 @@ The output is in `UniXNU/out/fuxi/$OS/fuxi/`:
 - `userdata/userdata-root.img`: the system image, used for the first installation only
 - `boot/boot.img`: the boot image, used for every start
 
-This is the base image with the `metal2vulkan` GPU driver, which needs `gpu-nm=0` in `kernel_args` of `board.toml`. The NativeMetal driver (the current default), the sensor service and the Apple ID parts are added separately: [scripts/nativemetal/](scripts/nativemetal/), [scripts/pack-sensord.sh](scripts/pack-sensord.sh).
+This is the base image with the `metal2vulkan` GPU driver (`gpu-nm` now defaults to 0 in `GpuPowerProbe` to match the CI-packed `NativeAdrenoMetal.bundle`). The NativeMetal driver (the current default), the sensor service and the Apple ID parts are added separately: [scripts/nativemetal/](scripts/nativemetal/), [scripts/pack-sensord.sh](scripts/pack-sensord.sh).
 
 ### When only the kernel changed
 

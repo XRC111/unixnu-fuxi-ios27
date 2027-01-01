@@ -1408,7 +1408,12 @@ void publishMetal() {
     // addon mount, and no Apple device identity (gpu,t8011 and the like) is claimed.
     // round 221: gpu-nm=1 publishes UniXNU NativeMetal (direct Metal -> PM4, no metal2vulkan/Turnip) instead of the m2v plugin.
     {
-        uint32_t nm = 1;   // fuxi r350: NativeMetal (FoXLinne iOS port) by default; gpu-nm=0 goes back to m2v
+        /* package.yml builds build-fuxi-gpu-addon.py (Turnip m2v NativeAdrenoMetal.bundle only); IOGPU loads
+         * /System/Library/Extensions/<MetalPluginName>.bundle. Defaulting to NativeAdrenoMetalNM without packing
+         * NativeMetal leaves that bundle absent so Metal device discovery fails and CoreAnimation falls back to
+         * software compositing (Liquid Glass/wallpaper/widgets fail). Default to m2v; pass gpu-nm=1 only when
+         * NativeAdrenoMetalNM.bundle is packed (scripts/nativemetal/pack-fox.sh). */
+        uint32_t nm = 0;   // m2v (NativeAdrenoMetal.bundle) matches CI GpuAddon; gpu-nm=1 selects NativeMetal
         PE_parse_boot_argn("gpu-nm", &nm, sizeof nm);
         accelerator->setProperty("MetalPluginName", nm == 1 ? "NativeAdrenoMetalNM" : "NativeAdrenoMetal");
         printf("[fuxi-gpu] metal plugin %s\n", nm == 1 ? "NativeAdrenoMetalNM (NativeMetal)" : "NativeAdrenoMetal (m2v)");

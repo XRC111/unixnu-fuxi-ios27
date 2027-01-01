@@ -198,7 +198,7 @@ scripts/package.sh --os $OS --uefi ../uefi-fuxi --edk2 ../uefi-fuxi/Mu_Basecore 
 - `userdata/userdata-root.img`：系统镜像，只在首次安装时用
 - `boot/boot.img`：启动镜像，每次启动都用
 
-这样得到的是基础镜像，GPU 用 `metal2vulkan` 驱动，需要在 `board.toml` 的 `kernel_args` 里加 `gpu-nm=0`。现在默认的 NativeMetal 驱动、传感器服务和 Apple ID 组件要再单独加进去： [scripts/nativemetal/](scripts/nativemetal/)、[scripts/pack-sensord.sh](scripts/pack-sensord.sh)。
+这样得到的是基础镜像，GPU 默认用 `metal2vulkan` 驱动（`GpuPowerProbe` 的 `gpu-nm` 默认已为 0，与 CI 打包的 `NativeAdrenoMetal.bundle` 匹配）。现在默认的 NativeMetal 驱动、传感器服务和 Apple ID 组件要再单独加进去： [scripts/nativemetal/](scripts/nativemetal/)、[scripts/pack-sensord.sh](scripts/pack-sensord.sh)。
 
 ### 只改了内核时
 
