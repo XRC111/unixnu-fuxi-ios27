@@ -1148,7 +1148,7 @@ int wrapperRound(IOService *svc, int &ok, int &n, IOReturn &err, int &errAt, uin
     uc->release();
     return matched;
 }
-// IO coherence (gpu-coherent, default 1), before any client: the A740 is ADRENO_QUIRK_HAS_CACHED_COHERENT behind the
+// IO coherence (gpu-coherent, default 0 on fuxi 8+256; opt-in 1 runs the probe), before any client: the A740 is ADRENO_QUIRK_HAS_CACHED_COHERENT behind the
 // dma-coherent GPU SMMU (a6xx_catalog.c, sm8550.dtsi), and Linux maps its cached BOs with IOMMU_CACHE (write-back, inner shareable).
 // A page of kernel memory is imported and mapped that way, and both directions are proved against DRAM:
 //   read:  the CPU stores new values over lines DRAM still holds old (counted dirty through an uncached mapping), the GPU copies the
@@ -1231,7 +1231,13 @@ static bool walkProbe(NativeAdrenoVm *vm) {
 }
 void coherenceProbe(NativeAdrenoVm *vm) {
     uint32_t *k = native_gpu_coherence;
-    unsigned wanted = 1;
+    /* coherenceProbe/walkProbe intentionally leave dirty CPU cache lines and DRAM-invalid PTEs then submit
+     * CP_MEMCPY probes BEFORE any Metal plugin loads. On this fuxi 8+256 unit these probes hang (fence 8) and
+     * force RBBM_SW_RESET (gpuRestart) that does not fully restore dual-ring/preempt state, after which every
+     * subsequent m2v Metal submission hangs (observed fences 8..23 hanging in sequence -> black screen).
+     * Default gpu-coherent to 0 (skip destructive probes, keep safe native_adreno_io_coherent=0 cache maintenance)
+     * so m2v runs cleanly (verified on hardware: Liquid Glass backdrop blur and materials render). Opt-in gpu-coherent=1. */
+    unsigned wanted = 0;
     PE_parse_boot_argn("gpu-coherent", &wanted, sizeof wanted);
     if (!wanted || !vm || !&native_adreno_io_coherent) {
         snprintf(native_gpu_coherence_row, sizeof native_gpu_coherence_row, "H skip (arg %u vm %d)", wanted, vm != nullptr);
