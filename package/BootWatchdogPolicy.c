@@ -28,7 +28,11 @@ static const char lite_jobs[] =
  "com.apple.perfpowermetricd,com.apple.siriinferenced,"
  "com.apple.siriknowledged,com.apple.duetexpertd,com.apple.modelcatalogd," /* fuxi r675: keep com.apple.siriactionsd enabled for com.apple.siri.VoiceShortcuts.xpc (iOS 27 Control Center WidgetKit controls) */
  "com.apple.coresymbolicationd,com.apple.aonsensed,"
- "com.apple.fskitd,com.apple.fskit.fskitd,com.apple.FSKit.fskitd,com.apple.pfd,com.apple.nearbyd,com.apple.mobile.backupd,com.apple.backupd,com.apple.lskdd,"
+ /* Verified V57AP label is com.apple.filesystems.fskitd (the three old guessed labels never matched,
+  * so fskitd kept respawning every second on hardware; UniXNU docs fuxi-mrioosts #976 and 270cf48).
+  * centaurid also loops on SM8550 ("Chip::hasHardware: no, builtIn: no", UniXNU always_disabled_jobs);
+  * both remain overridable via enable-jobs= (parsed after lite_jobs). */
+ "com.apple.filesystems.fskitd,com.apple.centaurid,com.apple.pfd,com.apple.nearbyd,com.apple.mobile.backupd,com.apple.backupd,com.apple.lskdd,"
  "com.apple.momentsd,com.apple.adprivacyd,com.apple.fitnesscoachingd,com.apple.metrickitd,com.apple.symptomsd-diag,com.apple.ASPCarryLog,"
  /* fuxi r404: org.unixnu.fuxi.logdump runs: it is the sensor service now; its os_log relay needs etc/logdump/relay in the add-on */
  "com.apple.airplayd,"  /* fuxi r316: SIGSEGV respawn loop (~13 per boot), no AirPlay hardware path */

@@ -1247,6 +1247,30 @@ def main():
             except Exception as exc:
                 nativemetal_report = {'bundled': False, 'error': str(exc)}
                 print(f'NATIVE_METAL_PACK_SKIPPED: exception {exc}')
+        if args.wifi_prebuilt and args.target != 'macos27':
+            # Replace the upstream prebuilt log-relay binary with our rate-limited fuxi-logrelay
+            # (built from package/fuxi-logrelay.m) at the same wifi-bin/fuxi-logdump path, before
+            # addon_hashes() so its CDHash is appended to owner-trust.bundle automatically.
+            # This stops locationd/audiomxd XPC retry loops from eating the whole serial budget.
+            relay_out = work / 'logrelay'
+            subprocess.run(
+                [sys.executable, str(device / 'scripts/build-fuxi-logrelay.py'),
+                 '--output', str(relay_out)],
+                cwd=device,
+                check=True,
+            )
+            relay_stage = work / 'logrelay-stage'
+            relay_stage.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(relay_out / 'bin' / 'fuxi-logdump'), str(relay_stage / 'fuxi-logdump'))
+            (relay_stage / 'fuxi-logdump').chmod(0o755)
+            relay_addon = work / 'gpuaddon-logrelay.bin'
+            subprocess.run(
+                [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                 str(candidate_addon), str(relay_addon), 'wifi-bin', str(relay_stage)],
+                cwd=unixnu,
+                check=True,
+            )
+            candidate_addon = relay_addon
         hashes = mod.addon_hashes(candidate_addon, work / 'addon', system_executables=system_executables or None)
         if not hashes:
             raise SystemExit('No verified executable CDHashes extracted from GPU addon')
