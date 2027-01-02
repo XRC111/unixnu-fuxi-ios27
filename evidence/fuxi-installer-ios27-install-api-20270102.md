@@ -264,6 +264,55 @@ Changes:
 - `FXPUninstallApplication` uses `IXAppInstallCoordinator` non-interactive uninstall first on iOS 26+.
 - Diagnostics `bin=` check now uses the real `Support/installcoordinationd` path.
 
+## Seventh change: direct-to-installd route via MobileInstallationInstallApp (bypass installcoordinationd)
+
+Source audit of iOS 26.1 decompiled `installd` (`usr/libexec/installd`, `installdroot_*.mm`) and
+`MobileInstallation.framework` (`mi_MobileInstallation.mm`, `mi_MIInstallerClient.mm`,
+`mi_MIInstallOptions.mm`):
+
+- `MobileInstallationServiceDelegate.mm` `listener:shouldAcceptNewConnection:` returns `1`
+  unconditionally after setting exported/remote interfaces — `installd` has no connection-level
+  entitlement gate.
+- `MIClientConnection.mm:888` `_validateInstallRequestForURL` checks `allowedSPI` via
+  `_ValidateMIAllowedSPIEntitlement` for **`InstallForInstallCoordination`** (not `Install`), plus:
+  `allowLocalProvisioned` option (if YES) requires `InstallLocalProvisioned` (we set it NO);
+  `linkedParentBundleID` must be nil; `MIIsValidInstallationDomain(domain)`; and
+  `options.bundleIdentifier` non-nil (if `identity` nil, server creates `MIAppIdentity` from it).
+- `MIInstaller.mm` `_setupPackageStateWithError:` opens the install URL directly in `installd`
+  (`open(..., O_RDONLY)`), verifies zip magic `0x04034b50`, sets `packageFormat=1`, and sets
+  `stagingRoot = [installURL URLByDeletingLastPathComponent]` (`<parent>/extracted` used for
+  extraction). `launchd.plist` shows `com.apple.mobile.installd` runs as **`UserName=_installd`**.
+  App containers' root dirs may be `0700` (inaccessible to `_installd`), so our direct route stages
+  the IPA in `/private/var/tmp/fuxi-mi-<UUID>/install.ipa` with explicit `chmod 0777` dir and
+  `0644` file (`/private/var/tmp` is `1777`).
+- `mi_MobileInstallation.mm:1641` exports synchronous C function `MobileInstallationInstallApp`
+  (internally uses `MIInstallerClient` with `synchronousRemoteObjectProxyWithErrorHandler:` and
+  runs on caller thread): signature from decompile is
+  `(NSURL *url, id identity, NSUInteger domain, MIInstallOptions *opts, dispatch_queue_t q, id *outA, id *outB, NSError **outErr, progressBlock, termBlock)`
+  returning `BOOL`; its completion `block_invoke_5(char ok, id p1, id p2, NSError *err)` confirms
+  `a5` is `NSError *` written to `*a8` (`outErr`), and `*a7`/`a6` receive `p2`/`p1` on success.
+  Passing `q=NULL`, `progress=NULL`, `term=NULL` is safe (`if (block)` guards in all three blocks).
+- Uninstall (`mi_MobileInstallation.mm:2943`): `MobileInstallationUninstallAppWithIdentity(identity, options, NSError **)`
+  calls `MIInstallerClient uninstallIdentity:withOptions:completion:` → `_uninstallIdentities`
+  checks `allowedSPI` for **`UninstallForInstallCoordination`** and takes `NSArray` of
+  `MIAppIdentity` objects; `options` may be nil. `MIAppIdentity` constructed via
+  `[[MIAppIdentity alloc] initWithBundleID:bundleID]` (`MIClientConnection.mm:932` uses same init).
+
+Installer changes:
+- `FuxiInstaller.entitlements` `allowedSPI` adds `InstallForInstallCoordination` and
+  `UninstallForInstallCoordination` (keeps previous entries).
+- `FXPInstallIPA` now tries: LS legacy (instant -4 on iOS 26+, kept for older iOS) →
+  **direct `installd` (`MobileInstallationInstallApp`)** → `IXAppInstallCoordinator` (.app dir,
+  then .ipa). Failure alert / red detail row (`numberOfLines=0`) shows `mi:` chain (≤420 chars),
+  `dir:` (≤230), `ipa:` (≤230), and compact `icd` diagnostics (≤210).
+- Coordinator `MIInstallOptions` now uses `installTargetType=1`, `lsInstallType=1`,
+  `allowLocalProvisioned=NO`, `developerInstall=NO` (standard customer install path; AppSync's
+  `MICodeSigningVerifier performValidationWithError:` hook in installd handles ad-hoc signing).
+- `FXPUninstallApplication` tries direct `installd` uninstall first, then coordinator uninstall.
+
+Device retest pending next package CI (commit on top of `bfaa2fe` which also adds
+`InstallCoordination.allowed` and `fuxi-logrelay` rate-limited serial logs).
+
 ## Reproduction notes
 
 Serial console capture during the failing attempt is flooded by fuxi-logdump FXLOG relay

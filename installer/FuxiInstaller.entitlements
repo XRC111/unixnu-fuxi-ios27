@@ -14,6 +14,8 @@
 		<string>InstallForLaunchServices</string>
 		<string>InstallLocalProvisioned</string>
 		<string>UninstallForLaunchServices</string>
+		<string>InstallForInstallCoordination</string>
+		<string>UninstallForInstallCoordination</string>
 	</array>
 	<key>com.apple.security.exception.mach-lookup.global-name</key>
 	<array>

@@ -12,6 +12,8 @@
 #import <dispatch/dispatch.h>
 #import <zlib.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/stat.h>
 #import <stdio.h>
 #import <string.h>
 
@@ -847,8 +849,9 @@ static id FXPBuildCoordinatorOptions(NSString *bundleID, NSError **error) {
     id options = [[optionsClass alloc] init];
     @try {
         [options setValue:@1 forKey:@"installTargetType"];
-        [options setValue:@YES forKey:@"allowLocalProvisioned"];
-        [options setValue:@YES forKey:@"developerInstall"];
+        [options setValue:@1 forKey:@"lsInstallType"];
+        [options setValue:@NO forKey:@"allowLocalProvisioned"];
+        [options setValue:@NO forKey:@"developerInstall"];
         [options setValue:@YES forKey:@"userInitiated"];
         [options setValue:bundleID forKey:@"bundleIdentifier"];
     } @catch (NSException *exception) {
@@ -859,6 +862,124 @@ static id FXPBuildCoordinatorOptions(NSString *bundleID, NSError **error) {
         return nil;
     }
     return options;
+}
+
+// Build MIInstallOptions for direct installd MobileInstallationInstallApp.
+static id FXPBuildDirectMIInstallOptions(NSString *bundleID) {
+    Class optionsClass = NSClassFromString(@"MIInstallOptions");
+    if (!optionsClass) return nil;
+    id options = [[optionsClass alloc] init];
+    @try {
+        [options setValue:@1 forKey:@"installTargetType"];
+        [options setValue:@1 forKey:@"lsInstallType"];
+        [options setValue:@NO forKey:@"allowLocalProvisioned"];
+        [options setValue:@NO forKey:@"developerInstall"];
+        [options setValue:@YES forKey:@"userInitiated"];
+        [options setValue:bundleID forKey:@"bundleIdentifier"];
+    } @catch (NSException *exception) {
+        (void)exception;
+        return nil;
+    }
+    return options;
+}
+
+// Route C: talk directly to installd (com.apple.mobile.installd) via MobileInstallation's
+// synchronous C API MobileInstallationInstallApp. installd's MobileInstallationServiceDelegate
+// accepts every connection (return YES) and checks allowedSPI inside installURL: for
+// "InstallForInstallCoordination". installd runs as _installd, so the input IPA and its parent
+// directory (where installd places <parent>/extracted) are staged under /private/var/tmp with
+// world-traversable permissions (0777 dir / 0644 ipa), outside our app container (0700 root).
+// AppSync hooks MICodeSigningVerifier inside installd to repair/ad-hoc sign user bundles.
+static BOOL FXPInstallDirectViaInstalld(NSString *ipaPath, NSString *bundleID, NSError **error) {
+    void *miLib = dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW | RTLD_GLOBAL);
+    if (!miLib) miLib = RTLD_DEFAULT;
+    typedef BOOL (*fxp_mi_install_app_fn)(NSURL *, id, NSUInteger, id, dispatch_queue_t,
+                                          id *, id *, NSError **, id, id);
+    fxp_mi_install_app_fn installApp = (fxp_mi_install_app_fn)dlsym(miLib, "MobileInstallationInstallApp");
+    if (!installApp) installApp = (fxp_mi_install_app_fn)dlsym(RTLD_DEFAULT, "MobileInstallationInstallApp");
+    if (!installApp) {
+        if (error) *error = FXPError(24, @"找不到 MobileInstallationInstallApp 符号");
+        return NO;
+    }
+    id miOptions = FXPBuildDirectMIInstallOptions(bundleID);
+    if (!miOptions) {
+        if (error) *error = FXPError(24, @"无法构造 installd 直连 MIInstallOptions");
+        return NO;
+    }
+    NSUInteger domain = 1;
+    typedef BOOL (*fxp_valid_domain_fn)(NSUInteger);
+    fxp_valid_domain_fn validDomain = (fxp_valid_domain_fn)dlsym(miLib, "MIIsValidInstallationDomain");
+    if (!validDomain) validDomain = (fxp_valid_domain_fn)dlsym(RTLD_DEFAULT, "MIIsValidInstallationDomain");
+    if (validDomain) {
+        const NSUInteger candidates[] = {1, 2, 0, 3};
+        BOOL found = NO;
+        for (unsigned i = 0; i < 4; ++i) {
+            if (validDomain(candidates[i])) { domain = candidates[i]; found = YES; break; }
+        }
+        if (!found) {
+            if (error) *error = FXPError(24, @"MIIsValidInstallationDomain 拒绝了所有候选 domain");
+            return NO;
+        }
+    }
+
+    NSString *dir = [@"/private/var/tmp" stringByAppendingPathComponent:
+                     [@"fuxi-mi-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    if (mkdir(dir.fileSystemRepresentation, 0777) != 0 && errno != EEXIST) {
+        if (error) *error = FXPError(24, [NSString stringWithFormat:@"无法创建 /private/var/tmp 暂存目录: errno=%d", errno]);
+        return NO;
+    }
+    chmod(dir.fileSystemRepresentation, 0777);
+    NSString *copy = [dir stringByAppendingPathComponent:@"install.ipa"];
+    NSError *cpErr = nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm copyItemAtPath:ipaPath toPath:copy error:&cpErr]) {
+        chmod(dir.fileSystemRepresentation, 0755);
+        if (error) *error = cpErr ?: FXPError(24, @"复制 IPA 到公共暂存目录失败");
+        return NO;
+    }
+    chmod(copy.fileSystemRepresentation, 0644);
+
+    NSError *miError = nil;
+    id recordOut = nil;
+    BOOL ok = NO;
+    @try {
+        NSURL *url = [NSURL fileURLWithPath:copy isDirectory:NO];
+        ok = installApp(url, nil, domain, miOptions, NULL, NULL, &recordOut, &miError, NULL, NULL);
+    } @catch (NSException *exception) {
+        ok = NO;
+        miError = FXPError(24, [NSString stringWithFormat:@"MobileInstallationInstallApp 异常: %@",
+                                exception.reason ?: @"unknown"]);
+    }
+    (void)recordOut;
+    [fm removeItemAtPath:dir error:nil];
+    if (!ok) {
+        if (error) *error = miError ?: FXPError(24, [NSString stringWithFormat:@"installd 直连返回 NO (domain=%lu)", (unsigned long)domain]);
+        return NO;
+    }
+    return YES;
+}
+
+static BOOL FXPUninstallDirectViaInstalld(NSString *bundleID, NSError **error) {
+    void *miLib = dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW | RTLD_GLOBAL);
+    if (!miLib) miLib = RTLD_DEFAULT;
+    typedef BOOL (*fxp_mi_uninstall_fn)(id, id, NSError **);
+    fxp_mi_uninstall_fn uninstallFn = (fxp_mi_uninstall_fn)dlsym(miLib, "MobileInstallationUninstallAppWithIdentity");
+    if (!uninstallFn) uninstallFn = (fxp_mi_uninstall_fn)dlsym(RTLD_DEFAULT, "MobileInstallationUninstallAppWithIdentity");
+    Class identCls = NSClassFromString(@"MIAppIdentity");
+    if (!uninstallFn || !identCls) {
+        if (error) *error = FXPError(22, @"缺少 MobileInstallationUninstallAppWithIdentity 或 MIAppIdentity");
+        return NO;
+    }
+    SEL initSel = NSSelectorFromString(@"initWithBundleID:");
+    id identity = ((id (*)(id, SEL, NSString *))objc_msgSend)([identCls alloc], initSel, bundleID);
+    if (!identity) {
+        if (error) *error = FXPError(22, @"无法构造 MIAppIdentity");
+        return NO;
+    }
+    NSError *unErr = nil;
+    BOOL ok = uninstallFn(identity, nil, &unErr);
+    if (!ok && error) *error = unErr ?: FXPError(22, @"installd 直连卸载返回 NO");
+    return ok;
 }
 
 static BOOL FXPCallCoordinator(id coordinator, NSURL *sourceURL, id options, BOOL consumeSource,
@@ -1021,8 +1142,8 @@ static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSEr
         NSString *dirChain = dirError ? FXPErrorChain(dirError, 0) : @"未知目录路线错误";
         NSString *ipaChain = ipaError ? FXPErrorChain(ipaError, 0) : @"未知IPA路线错误";
         *diagOut = [NSString stringWithFormat:@"dir:%@\nipa:%@\n%@",
-                    FXPClip(dirChain, 340), FXPClip(ipaChain, 340),
-                    FXPInstallDiagnostics(options)];
+                    FXPClip(dirChain, 230), FXPClip(ipaChain, 230),
+                    FXPClip(FXPInstallDiagnostics(options), 210)];
     }
     return NO;
 }
@@ -1070,15 +1191,25 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
             workspaceError = FXPError(21, @"当前系统缺少 LSApplicationWorkspace 安装接口");
         }
         if (!installed) {
+            // Route C first: direct installd via MobileInstallationInstallApp (no installcoordinationd
+            // dependency). If it fails, fall back to IXAppInstallCoordinator (.app dir then .ipa).
+            NSError *directError = nil;
+            installed = FXPInstallDirectViaInstalld(copy, bundleID, &directError);
+            if (installed) {
+                NSLog(@"[FuxiInstaller] installed via direct installd route");
+            }
+        }
+        if (!installed) {
             NSError *coordinatorError = nil;
             NSString *diag = nil;
             installed = FXPInstallViaCoordinator(packageURL, bundleID, &coordinatorError, &diag);
             if (!installed && error) {
-                NSError *fallback = coordinatorError ?: workspaceError;
+                NSString *miChain = directError ? FXPErrorChain(directError, 0) : @"direct route skipped";
                 NSString *msg = diag.length
-                    ? [NSString stringWithFormat:@"[IX] %@", diag]
-                    : [NSString stringWithFormat:@"[IX] %@", fallback.localizedDescription ?: @"安装失败"];
-                *error = [NSError errorWithDomain:FXPErrorDomain code:(fallback ? fallback.code : 23)
+                    ? [NSString stringWithFormat:@"mi:%@\n%@", FXPClip(miChain, 420), diag]
+                    : [NSString stringWithFormat:@"mi:%@\n[IX] %@", FXPClip(miChain, 420), (coordinatorError ?: workspaceError).localizedDescription ?: @"安装失败"];
+                NSInteger code = directError ? directError.code : (coordinatorError ? coordinatorError.code : 24);
+                *error = [NSError errorWithDomain:FXPErrorDomain code:code
                                          userInfo:@{NSLocalizedDescriptionKey: msg}];
             }
         }
@@ -1103,6 +1234,9 @@ static BOOL FXPUninstallApplication(NSString *bundleID, NSError **error) {
         if (error) *error = FXPError(22, @"缺少 bundleID");
         return NO;
     }
+    // Try direct installd uninstall first (checks UninstallForInstallCoordination SPI in allowedSPI).
+    NSError *directUnErr = nil;
+    if (FXPUninstallDirectViaInstalld(bundleID, &directUnErr)) return YES;
     // LSApplicationWorkspace uninstall entry points are also -4 stubs on iOS 26+;
     // use IXAppInstallCoordinator non-interactive uninstall there first.
     dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
