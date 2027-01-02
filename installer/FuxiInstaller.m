@@ -721,8 +721,12 @@ static id FXPProxyValue(id proxy, NSString *selectorName) {
     return ((id (*)(id, SEL))objc_msgSend)(proxy, sel);
 }
 
-static BOOL FXPInstallIPA(NSString *ipaPath, NSError **error) {
+static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error) {
     NSFileManager *fm = NSFileManager.defaultManager;
+    if (!bundleID.length) {
+        if (error) *error = FXPError(20, @"安装包缺少 CFBundleIdentifier");
+        return NO;
+    }
     NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
                            [@"fuxi-install-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     NSError *localError = nil;
@@ -737,7 +741,11 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSError **error) {
     if ([fm copyItemAtPath:ipaPath toPath:copy error:&copyError]) {
         id workspace = FXPDefaultWorkspace();
         NSURL *packageURL = [NSURL fileURLWithPath:copy];
-        NSDictionary *options = @{@"ApplicationType": @"User"};
+        // The usingBlock entry point (iOS 26+) validates the modern option set: it needs the
+        // target bundle identifier and, for locally signed/ad-hoc packages, permission to install
+        // a locally provisioned app. Older callers only passed ApplicationType and got -4 back.
+        NSDictionary *options = @{@"CFBundleIdentifier": bundleID,
+                                  @"AllowInstallLocalProvisioned": @YES};
         // iOS 26/27 retired the synchronous installApplication:withOptions:error: entry point
         // (it now fails with OSStatus -4, unimpErr); the usingBlock: variant is the supported API.
         SEL blockSelector = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
@@ -1218,7 +1226,7 @@ static UIButtonConfiguration *FXPButtonConfig(BOOL filled, UIColor *color) {
     [self showBusy:@"正在安装，请稍候…"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error = nil;
-        BOOL ok = FXPInstallIPA(path, &error);
+        BOOL ok = FXPInstallIPA(path, info.bundleIdentifier, &error);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.installing = NO;
             [self hideBusy];
