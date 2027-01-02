@@ -206,6 +206,24 @@ LSApplicationWorkspace call failed first and `FXPInstallViaCoordinator` ran and 
   - Coordinator failure now formats `[IX] <chain>\n<diagnostics>` into `lastErrorText` so the
     on-screen alert and red row reveal the exact root cause on the next device run.
 
+## Fifth change (extracted .app directory URL first + combined diagnostics)
+
+Sevenfold `SFApplicationSigning.m` shows its route 2 passes `appDir` (the `.app` bundle directory
+itself, `Payload/<App>.app`, see lines 474 and 518) to `IXAppInstallCoordinator` before trying the
+`.ipa` file URL. In `IXAppInstallCoordinator.mm` (line 14196) a directory URL skips
+`_temporaryStagingLocationForInstallLocation` completely, and with `consumeSource=NO` it sets
+`shouldCopy=1` on the `IXPromisedTransferToPath` (line 14305). `IXPlaceholder.mm` (lines 745-961)
+accepts either a directory containing `Payload/` or a `.app` bundle directory directly.
+
+`installer/FuxiInstaller.m` now:
+- Extracts the IPA using the existing `FXPZipArchive` reader into a fresh temp directory.
+- Calls `IXAppInstallCoordinator` with `installApplication:consumeSource:options:completion:`
+  (`consumeSource=NO`) on the extracted `.app` bundle directory URL first.
+- Falls back to the `.ipa` file URL if route A fails.
+- On failure shows both underlying error chains (`dir:` and `ipa:`) plus
+  `FXPInstallDiagnostics()` (binary/plist presence, group container path, raw XPC probe reply,
+  and `MIInstallOptions` description) in the alert/red-row error text.
+
 ## Reproduction notes
 
 Serial console capture during the failing attempt is flooded by fuxi-logdump FXLOG relay

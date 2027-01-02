@@ -11,6 +11,7 @@
 #import <dlfcn.h>
 #import <dispatch/dispatch.h>
 #import <zlib.h>
+#include <stdlib.h>
 #import <stdio.h>
 #import <string.h>
 
@@ -812,7 +813,7 @@ static NSString *FXPInstallDiagnostics(id options) {
             });
             long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)));
             NSString *summary = xpcDesc ?: (waited == 0 ? @"no-desc" : @"timeout(2s)");
-            if (summary.length > 160) summary = [summary substringToIndex:160];
+            if (summary.length > 130) summary = [summary substringToIndex:130];
             [out appendFormat:@"xpc=%@\n", summary];
             relFn(msg);
             relFn(conn);
@@ -825,20 +826,23 @@ static NSString *FXPInstallDiagnostics(id options) {
 
     NSString *optDesc = [options description] ?: @"";
     optDesc = [optDesc stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
-    if (optDesc.length > 260) optDesc = [optDesc substringToIndex:260];
+    if (optDesc.length > 190) optDesc = [optDesc substringToIndex:190];
     [out appendFormat:@"opts=%@", optDesc];
     return out;
 }
 
-static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSError **error, NSString **diagOut) {
+static NSString *FXPClip(NSString *s, NSUInteger maxLen) {
+    NSString *t = s ?: @"";
+    return t.length > maxLen ? [t substringToIndex:maxLen] : t;
+}
+
+static id FXPBuildCoordinatorOptions(NSString *bundleID, NSError **error) {
     dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
     dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_NOW);
     Class optionsClass = NSClassFromString(@"MIInstallOptions");
-    Class coordinator = NSClassFromString(@"IXAppInstallCoordinator");
-    SEL selector = NSSelectorFromString(@"installApplication:options:completion:");
-    if (!optionsClass || !coordinator || ![coordinator respondsToSelector:selector]) {
-        if (error) *error = FXPError(23, @"当前系统缺少 IXAppInstallCoordinator 安装接口");
-        return NO;
+    if (!optionsClass) {
+        if (error) *error = FXPError(23, @"当前系统缺少 MIInstallOptions 类");
+        return nil;
     }
     id options = [[optionsClass alloc] init];
     @try {
@@ -852,6 +856,25 @@ static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSEr
             *error = FXPError(23, [NSString stringWithFormat:@"无法构造 MIInstallOptions：%@",
                                    exception.reason ?: @"unknown"]);
         }
+        return nil;
+    }
+    return options;
+}
+
+static BOOL FXPCallCoordinator(id coordinator, NSURL *sourceURL, id options, BOOL consumeSource,
+                               NSError **error) {
+    SEL consumeSelector = NSSelectorFromString(@"installApplication:consumeSource:options:completion:");
+    SEL simpleSelector = NSSelectorFromString(@"installApplication:options:completion:");
+    SEL selector = nil;
+    BOOL withConsume = NO;
+    if ([coordinator respondsToSelector:consumeSelector]) {
+        selector = consumeSelector;
+        withConsume = YES;
+    } else if ([coordinator respondsToSelector:simpleSelector]) {
+        selector = simpleSelector;
+    }
+    if (!selector) {
+        if (error) *error = FXPError(23, @"当前系统缺少 IXAppInstallCoordinator 安装接口");
         return NO;
     }
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
@@ -862,8 +885,13 @@ static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSEr
         dispatch_semaphore_signal(semaphore);
     };
     @try {
-        ((void (*)(id, SEL, NSURL *, id, void (^)(id, NSError *)))objc_msgSend)(
-            coordinator, selector, packageURL, options, completion);
+        if (withConsume) {
+            ((void (*)(id, SEL, NSURL *, BOOL, id, void (^)(id, NSError *)))objc_msgSend)(
+                coordinator, selector, sourceURL, consumeSource, options, completion);
+        } else {
+            ((void (*)(id, SEL, NSURL *, id, void (^)(id, NSError *)))objc_msgSend)(
+                coordinator, selector, sourceURL, options, completion);
+        }
     } @catch (NSException *exception) {
         if (error) {
             *error = FXPError(23, [NSString stringWithFormat:@"调用安装协调器异常：%@",
@@ -871,16 +899,132 @@ static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSEr
         }
         return NO;
     }
-    if (dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_SEC)) != 0) {
+    if (dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC)) != 0) {
         if (error) *error = FXPError(23, @"系统安装协调器超时");
         return NO;
     }
     if (installError != nil) {
         if (error) *error = installError;
-        if (diagOut) *diagOut = FXPInstallDiagnostics(options);
         return NO;
     }
     return YES;
+}
+
+// Extract a full IPA into destRoot (standard <destRoot>/Payload/<App>.app layout) and return
+// the first .app bundle directory path. Reuses FXPZipArchive's central-directory/zlib reader.
+static NSString *FXPExtractIPADirectory(NSString *ipaPath, NSString *destRoot, NSError **error) {
+    NSError *localError = nil;
+    FXPZipArchive *zip = [[FXPZipArchive alloc] initWithPath:ipaPath error:&localError];
+    if (!zip) {
+        if (error) *error = localError ?: FXPError(20, @"无法解析 IPA 目录结构");
+        return nil;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDictionary *dirAttrs = @{NSFilePosixPermissions: @0755};
+    if (![fm createDirectoryAtPath:destRoot withIntermediateDirectories:YES
+                        attributes:dirAttrs error:&localError]) {
+        if (error) *error = localError ?: FXPError(20, @"无法创建 IPA 解压目录");
+        return nil;
+    }
+    NSUInteger rootLen = destRoot.length;
+    for (FXPZipEntry *entry in zip.entries) {
+        NSString *rel = entry.path;
+        if (!rel.length || [rel hasPrefix:@"/"] ||
+            [[rel componentsSeparatedByString:@"/"] containsObject:@".."]) {
+            continue;
+        }
+        NSString *dst = [destRoot stringByAppendingPathComponent:rel];
+        if (dst.length <= rootLen) continue;
+        if ([rel hasSuffix:@"/"]) {
+            [fm createDirectoryAtPath:dst withIntermediateDirectories:YES
+                           attributes:dirAttrs error:nil];
+            continue;
+        }
+        NSString *parent = [dst stringByDeletingLastPathComponent];
+        if (![fm createDirectoryAtPath:parent withIntermediateDirectories:YES
+                            attributes:dirAttrs error:&localError]) {
+            if (error) *error = localError ?: FXPError(20, @"无法创建解压子目录");
+            return nil;
+        }
+        if (entry.uncompressedSize > 512ULL * 1024 * 1024) {
+            if (error) *error = FXPError(20, @"IPA 内单个文件超过 512MB 限制");
+            return nil;
+        }
+        NSData *data = [zip readEntry:entry maxLength:(NSUInteger)(entry.uncompressedSize + 16)
+                                error:&localError];
+        if (!data) {
+            if (error) *error = localError ?: FXPError(20, @"解压 IPA 文件条目失败");
+            return nil;
+        }
+        int mode = 0644;
+        if (data.length >= 4) {
+            const uint8_t *b = data.bytes;
+            uint32_t magic = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
+                             ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+            if (magic == 0xfeedfacfu || magic == 0xfeedfaceu || magic == 0xcafebabeu) {
+                mode = 0755;
+            }
+        }
+        if (![data writeToFile:dst options:NSDataWritingAtomic error:&localError]) {
+            if (error) *error = localError ?: FXPError(20, @"写入解压文件失败");
+            return nil;
+        }
+        [fm setAttributes:@{NSFilePosixPermissions: @(mode)} ofItemAtPath:dst error:nil];
+    }
+    NSString *payload = [destRoot stringByAppendingPathComponent:@"Payload"];
+    NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:payload error:&localError];
+    for (NSString *name in items ?: @[]) {
+        if (![name hasSuffix:@".app"]) continue;
+        NSString *candidate = [payload stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:candidate isDirectory:&isDir] && isDir) {
+            return candidate;
+        }
+    }
+    if (error) *error = localError ?: FXPError(11, @"解压后未找到 Payload/*.app");
+    return nil;
+}
+
+// iOS 26/27 InstallCoordination route. Order matches Sevenfold's iOS 26+ flow:
+// route A passes the extracted .app bundle directory URL (skips IX's temporary IPA staging
+// extraction and sets promise shouldCopy when consumeSource=NO); route B falls back to the
+// .ipa file URL. On failure returns both underlying error chains plus environment diagnostics.
+static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSError **error, NSString **diagOut) {
+    dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
+    dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_NOW);
+    Class coordinator = NSClassFromString(@"IXAppInstallCoordinator");
+    NSError *optionsError = nil;
+    id options = FXPBuildCoordinatorOptions(bundleID, &optionsError);
+    if (!options || !coordinator) {
+        if (error) *error = optionsError ?: FXPError(23, @"当前系统缺少 IXAppInstallCoordinator 类");
+        return NO;
+    }
+
+    NSString *extractRoot = [[packageURL.path stringByDeletingLastPathComponent]
+                             stringByAppendingPathComponent:@"extracted"];
+    NSError *dirError = nil;
+    NSString *appDir = FXPExtractIPADirectory(packageURL.path, extractRoot, &dirError);
+    if (appDir) {
+        NSURL *appDirURL = [NSURL fileURLWithPath:appDir isDirectory:YES];
+        if (FXPCallCoordinator(coordinator, appDirURL, options, NO, &dirError)) {
+            return YES;
+        }
+    }
+
+    NSError *ipaError = nil;
+    if (FXPCallCoordinator(coordinator, packageURL, options, YES, &ipaError)) {
+        return YES;
+    }
+
+    if (error) *error = ipaError ?: dirError;
+    if (diagOut) {
+        NSString *dirChain = dirError ? FXPErrorChain(dirError, 0) : @"未知目录路线错误";
+        NSString *ipaChain = ipaError ? FXPErrorChain(ipaError, 0) : @"未知IPA路线错误";
+        *diagOut = [NSString stringWithFormat:@"dir:%@\nipa:%@\n%@",
+                    FXPClip(dirChain, 340), FXPClip(ipaChain, 340),
+                    FXPInstallDiagnostics(options)];
+    }
+    return NO;
 }
 
 static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error) {
@@ -893,7 +1037,7 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
                            [@"fuxi-install-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     NSError *localError = nil;
     if (![fm createDirectoryAtPath:directory withIntermediateDirectories:NO
-                       attributes:@{NSFilePosixPermissions: @0755} error:&localError]) {
+                        attributes:@{NSFilePosixPermissions: @0755} error:&localError]) {
         if (error) *error = localError ?: FXPError(20, @"无法创建临时安装目录");
         return NO;
     }
@@ -903,13 +1047,10 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
     if ([fm copyItemAtPath:ipaPath toPath:copy error:&copyError]) {
         id workspace = FXPDefaultWorkspace();
         NSURL *packageURL = [NSURL fileURLWithPath:copy];
-        // The usingBlock entry point (iOS 26+) validates the modern option set: it needs the
-        // target bundle identifier and, for locally signed/ad-hoc packages, permission to install
-        // a locally provisioned app. Older callers only passed ApplicationType and got -4 back.
+        // LSApplicationWorkspace install APIs on iOS 26+ are stubs returning OSStatus -4;
+        // kept only for older iOS compatibility before falling through to coordinator.
         NSDictionary *options = @{@"CFBundleIdentifier": bundleID,
                                   @"AllowInstallLocalProvisioned": @YES};
-        // iOS 26/27 retired the synchronous installApplication:withOptions:error: entry point
-        // (it now fails with OSStatus -4, unimpErr); the usingBlock: variant is the supported API.
         SEL blockSelector = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
         SEL legacySelector = NSSelectorFromString(@"installApplication:withOptions:error:");
         NSError *workspaceError = nil;
@@ -933,13 +1074,12 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
             NSString *diag = nil;
             installed = FXPInstallViaCoordinator(packageURL, bundleID, &coordinatorError, &diag);
             if (!installed && error) {
-                NSString *chain = coordinatorError ? FXPErrorChain(coordinatorError, 0)
-                                                   : (workspaceError ? FXPErrorChain(workspaceError, 0) : @"所有安装路径均失败");
-                NSString *msg = diag.length ? [NSString stringWithFormat:@"[IX] %@\n%@", chain, diag]
-                                           : [NSString stringWithFormat:@"[IX] %@", chain];
-                *error = [NSError errorWithDomain:FXPErrorDomain code:(coordinatorError ?: workspaceError).code
-                                         userInfo:@{NSLocalizedDescriptionKey:
-                                                        msg}];
+                NSError *fallback = coordinatorError ?: workspaceError;
+                NSString *msg = diag.length
+                    ? [NSString stringWithFormat:@"[IX] %@", diag]
+                    : [NSString stringWithFormat:@"[IX] %@", fallback.localizedDescription ?: @"安装失败"];
+                *error = [NSError errorWithDomain:FXPErrorDomain code:(fallback ? fallback.code : 23)
+                                         userInfo:@{NSLocalizedDescriptionKey: msg}];
             }
         }
     } else if (error) {
@@ -948,6 +1088,7 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
     [fm removeItemAtPath:directory error:NULL];
     return installed;
 }
+
 
 static BOOL FXPOpenApplication(NSString *bundleID) {
     id workspace = FXPDefaultWorkspace();
