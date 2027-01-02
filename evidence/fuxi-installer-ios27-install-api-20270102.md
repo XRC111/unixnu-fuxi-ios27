@@ -156,6 +156,56 @@ NSError **)` after the LSApplicationWorkspace usingBlock attempt fails:
 
 Device retest pending package CI for this commit.
 
+## Third device retest (package CI run 53299517801, commit b181fa5)
+
+Package CI run 53299517801 succeeded (artifact 18467852031,
+`images-ios-27.0.1-24A446-v57ap`, `fuxi/boot/boot.img` size 204,484,608 B, sha256
+`7499a327ecd8db7550501a59ca8080bb6a259f10c850d66b90e894f693f82730`). RAM-booted via
+`fastboot boot` (image kept `qcom-usb-debug=1`; serial on COM4). Device booted with Wi-Fi
+(stage 5 status 0), AppSync runtime mount `installd/helper/SpringBoard = 5/0`,
+`CA_DISABLE_ASYNCHRONOUS=1` for backboardd, unlocked to SpringBoard home screen with no panic.
+
+Fuxi 安装器 opened, imported `PiliPlus.ipa` (25.4 MB, `com.example.piliplus`), and 一键安装 was tapped.
+The failure is no longer the bare `-4` text: both the alert and the red row now show
+`[IX] Failed to create temporary staging directory for installation.` This proves the
+LSApplicationWorkspace call failed first and `FXPInstallViaCoordinator` ran and returned an NSError.
+
+## Static source findings (iOS 26.1 decompiled CoreServices / InstallCoordination)
+
+1. `-[LSApplicationWorkspace installApplication:withOptions:error:usingBlock:]` is itself a
+   hardcoded stub on iOS 26+ (iPhone18-3_26.1 `CoreServices.framework/LSApplicationWorkspace.mm`
+   lines 2727-2740): it logs a fault, sets `*error = _LSMakeNSErrorImpl(NSOSStatusErrorDomain, -4, ...)`
+   and `return 0` unconditionally. So route 1 (`LSApplicationWorkspace`) cannot succeed on iOS 26+
+   regardless of options or block variant; the earlier option-key theory was wrong.
+2. `+[IXAppInstallCoordinator(IXSimpleInstaller) installApplication:options:completion:]`
+   calls `installApplication:consumeSource:options:completion:` with `consumeSource=YES`.
+   For a file URL (`.ipa`), `_beginInstallForURL:...` calls
+   `_temporaryStagingLocationForInstallLocation:withSandboxExtensionHandle:error:`
+   (`IXAppInstallCoordinator.mm` lines 13951-14026, 14203-14220):
+   - XPC via `IXServerConnection` (`initWithMachServiceName:@"com.apple.installcoordinationd"`) to
+     `_remote_stagingLocationForInstallLocation:completion:` -> `(URL, sandboxExtension, NSError)`.
+   - Client-side `consumeSandboxExtension:`, then `createDirectoryAtURL:withIntermediateDirectories:0`
+     and `extractZipArchiveAtURL:toURL:`.
+   - Any failure on that path produces `IXErrorDomain` code 1
+     `"Failed to create temporary staging directory for installation"` at line 382 with the real
+     error stored in `NSUnderlyingErrorKey` (`v30`), which `localizedDescription` hid.
+   - `IXGlobalConfiguration` staging root lives under `container_system_group_path_for_identifier(
+     "systemgroup.com.apple.installcoordinationd")` + `PromiseStaging`.
+
+## Fourth change (surface underlying error + runtime diagnostics)
+
+- `FuxiInstaller.entitlements`: added `com.apple.installcoordinationd` to
+  `com.apple.security.exception.mach-lookup.global-name` alongside `com.apple.mobile.installd`.
+- `installer/FuxiInstaller.m`:
+  - `FXPErrorChain()` walks `NSUnderlyingErrorKey` (domain, code, description, failureReason, file path).
+  - `FXPInstallDiagnostics()` records: `installcoordinationd` binary/plist existence;
+    `container_system_group_path_for_identifier("systemgroup.com.apple.installcoordinationd")`
+    result and whether the directory exists; raw XPC reply/error description from a 2s-bounded
+    `xpc_connection_send_message_with_reply` probe to `com.apple.installcoordinationd`; and
+    `[MIInstallOptions description]`.
+  - Coordinator failure now formats `[IX] <chain>\n<diagnostics>` into `lastErrorText` so the
+    on-screen alert and red row reveal the exact root cause on the next device run.
+
 ## Reproduction notes
 
 Serial console capture during the failing attempt is flooded by fuxi-logdump FXLOG relay

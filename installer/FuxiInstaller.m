@@ -725,7 +725,112 @@ static id FXPProxyValue(id proxy, NSString *selectorName) {
 // iOS 26/27 install route 2: InstallCoordination / IXAppInstallCoordinator. Several public
 // implementations try LSApplicationWorkspace usingBlock: first and fall back to this modern
 // coordinator API (with MIInstallOptions) when LaunchServices refuses the install.
-static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSError **error) {
+static NSString *FXPShortDomain(NSString *domain) {
+    NSString *d = domain ?: @"?";
+    if ([d hasSuffix:@"ErrorDomain"]) d = [d substringToIndex:d.length - 11];
+    return d;
+}
+
+static NSString *FXPErrorChain(NSError *err, int depth) {
+    if (!err || depth > 4) return @"";
+    NSString *desc = err.localizedDescription ?: @"";
+    NSString *reason = err.userInfo[NSLocalizedFailureReasonErrorKey];
+    NSString *path = err.userInfo[NSFilePathErrorKey] ?: err.userInfo[@"NSFilePath"];
+    NSMutableString *s = [NSMutableString stringWithFormat:@"%@%@#%ld:%@",
+                          depth == 0 ? @"" : @"<-", FXPShortDomain(err.domain), (long)err.code, desc];
+    if ([reason isKindOfClass:NSString.class] && reason.length &&
+        ![desc containsString:reason] && s.length < 700) {
+        [s appendFormat:@" (r:%@)", reason];
+    }
+    if ([path isKindOfClass:NSString.class] && path.length && s.length < 800) {
+        [s appendFormat:@" [p:%@]", path.lastPathComponent ?: path];
+    }
+    NSError *under = err.userInfo[NSUnderlyingErrorKey];
+    if ([under isKindOfClass:NSError.class] && s.length < 900) {
+        [s appendString:FXPErrorChain(under, depth + 1)];
+    }
+    return s;
+}
+
+static NSString *FXPInstallDiagnostics(id options) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL bin = [fm fileExistsAtPath:@"/usr/libexec/installcoordinationd"];
+    BOOL plist = [fm fileExistsAtPath:@"/System/Library/LaunchDaemons/com.apple.installcoordinationd.plist"];
+    NSMutableString *out = [NSMutableString stringWithFormat:@"icd bin=%d plist=%d\n", bin, plist];
+
+    // 1) Resolve the system group container used by IXGlobalConfiguration PromiseStaging.
+    void *cm = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
+    if (!cm) cm = RTLD_DEFAULT;
+    typedef char *(*fxp_group_path_fn)(CFStringRef);
+    fxp_group_path_fn groupPath = (fxp_group_path_fn)dlsym(cm, "container_system_group_path_for_identifier");
+    if (groupPath) {
+        char *raw = groupPath((__bridge CFStringRef)@"systemgroup.com.apple.installcoordinationd");
+        if (raw) {
+            NSString *p = [NSString stringWithUTF8String:raw] ?: @"";
+            BOOL dirEx = [fm fileExistsAtPath:p];
+            NSString *shortP = [p stringByReplacingOccurrencesOfString:@"/private/var/containers/Shared/SystemGroup/" withString:@"SG/"];
+            [out appendFormat:@"grp=%@ ex=%d\n", shortP, dirEx];
+            free(raw);
+        } else {
+            [out appendString:@"grp=NULL\n"];
+        }
+    } else {
+        [out appendString:@"grp=dlsym_fail\n"];
+    }
+
+    // 2) Probe raw XPC reachability of com.apple.installcoordinationd (2s timeout).
+    void *xpc = dlopen("/usr/lib/system/libxpc.dylib", RTLD_NOW | RTLD_LOCAL);
+    if (!xpc) xpc = RTLD_DEFAULT;
+    typedef void *(*fxp_xpc_create_fn)(const char *, void *, uint64_t);
+    typedef void (*fxp_xpc_set_handler_fn)(void *, void (^)(void *));
+    typedef void (*fxp_xpc_resume_fn)(void *);
+    typedef void (*fxp_xpc_send_reply_fn)(void *, void *, void *, void (^)(void *));
+    typedef void *(*fxp_xpc_dict_create_fn)(const void *, const void *, size_t);
+    typedef char *(*fxp_xpc_desc_fn)(void *);
+    typedef void (*fxp_xpc_release_fn)(void *);
+    fxp_xpc_create_fn createFn = (fxp_xpc_create_fn)dlsym(xpc, "xpc_connection_create_mach_service");
+    fxp_xpc_set_handler_fn setH = (fxp_xpc_set_handler_fn)dlsym(xpc, "xpc_connection_set_event_handler");
+    fxp_xpc_resume_fn resumeFn = (fxp_xpc_resume_fn)dlsym(xpc, "xpc_connection_resume");
+    fxp_xpc_send_reply_fn sendReply = (fxp_xpc_send_reply_fn)dlsym(xpc, "xpc_connection_send_message_with_reply");
+    fxp_xpc_dict_create_fn dictCreate = (fxp_xpc_dict_create_fn)dlsym(xpc, "xpc_dictionary_create");
+    fxp_xpc_desc_fn descFn = (fxp_xpc_desc_fn)dlsym(xpc, "xpc_copy_description");
+    fxp_xpc_release_fn relFn = (fxp_xpc_release_fn)dlsym(xpc, "xpc_release");
+    if (createFn && setH && resumeFn && sendReply && dictCreate && descFn && relFn) {
+        void *conn = createFn("com.apple.installcoordinationd", NULL, 0);
+        if (conn) {
+            setH(conn, ^(void *ev) { (void)ev; });
+            resumeFn(conn);
+            void *msg = dictCreate(NULL, NULL, 0);
+            __block NSString *xpcDesc = nil;
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            sendReply(conn, msg, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(void *reply) {
+                if (reply) {
+                    char *d = descFn(reply);
+                    if (d) { xpcDesc = [NSString stringWithUTF8String:d]; free(d); }
+                }
+                dispatch_semaphore_signal(sem);
+            });
+            long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)));
+            NSString *summary = xpcDesc ?: (waited == 0 ? @"no-desc" : @"timeout(2s)");
+            if (summary.length > 160) summary = [summary substringToIndex:160];
+            [out appendFormat:@"xpc=%@\n", summary];
+            relFn(msg);
+            relFn(conn);
+        } else {
+            [out appendString:@"xpc=create_null\n"];
+        }
+    } else {
+        [out appendString:@"xpc=syms_missing\n"];
+    }
+
+    NSString *optDesc = [options description] ?: @"";
+    optDesc = [optDesc stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    if (optDesc.length > 260) optDesc = [optDesc substringToIndex:260];
+    [out appendFormat:@"opts=%@", optDesc];
+    return out;
+}
+
+static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSError **error, NSString **diagOut) {
     dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
     dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_NOW);
     Class optionsClass = NSClassFromString(@"MIInstallOptions");
@@ -772,6 +877,7 @@ static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSEr
     }
     if (installError != nil) {
         if (error) *error = installError;
+        if (diagOut) *diagOut = FXPInstallDiagnostics(options);
         return NO;
     }
     return YES;
@@ -824,13 +930,16 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
         }
         if (!installed) {
             NSError *coordinatorError = nil;
-            installed = FXPInstallViaCoordinator(packageURL, bundleID, &coordinatorError);
+            NSString *diag = nil;
+            installed = FXPInstallViaCoordinator(packageURL, bundleID, &coordinatorError, &diag);
             if (!installed && error) {
-                NSError *failure = coordinatorError ?: workspaceError ?: FXPError(23, @"所有安装路径均失败");
-                NSString *description = failure.localizedDescription ?: @"安装失败";
-                *error = [NSError errorWithDomain:FXPErrorDomain code:failure.code
+                NSString *chain = coordinatorError ? FXPErrorChain(coordinatorError, 0)
+                                                   : (workspaceError ? FXPErrorChain(workspaceError, 0) : @"所有安装路径均失败");
+                NSString *msg = diag.length ? [NSString stringWithFormat:@"[IX] %@\n%@", chain, diag]
+                                           : [NSString stringWithFormat:@"[IX] %@", chain];
+                *error = [NSError errorWithDomain:FXPErrorDomain code:(coordinatorError ?: workspaceError).code
                                          userInfo:@{NSLocalizedDescriptionKey:
-                                                        [NSString stringWithFormat:@"[IX] %@", description]}];
+                                                        msg}];
             }
         }
     } else if (error) {
