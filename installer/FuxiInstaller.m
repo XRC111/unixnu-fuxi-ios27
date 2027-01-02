@@ -736,11 +736,25 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSError **error) {
     NSError *copyError = nil;
     if ([fm copyItemAtPath:ipaPath toPath:copy error:&copyError]) {
         id workspace = FXPDefaultWorkspace();
-        SEL sel = NSSelectorFromString(@"installApplication:withOptions:error:");
-        if (workspace && [workspace respondsToSelector:sel]) {
+        NSURL *packageURL = [NSURL fileURLWithPath:copy];
+        NSDictionary *options = @{@"ApplicationType": @"User"};
+        // iOS 26/27 retired the synchronous installApplication:withOptions:error: entry point
+        // (it now fails with OSStatus -4, unimpErr); the usingBlock: variant is the supported API.
+        SEL blockSelector = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
+        SEL legacySelector = NSSelectorFromString(@"installApplication:withOptions:error:");
+        if (workspace && [workspace respondsToSelector:blockSelector]) {
+            NSError *installError = nil;
+            void (^progress)(NSDictionary *) = ^(NSDictionary *step) { (void)step; };
+            installed = ((BOOL (*)(id, SEL, NSURL *, NSDictionary *, NSError **,
+                                   void (^)(NSDictionary *)))objc_msgSend)(
+                workspace, blockSelector, packageURL, options, &installError, progress);
+            if (!installed && error) {
+                *error = installError ?: FXPError(21, @"系统安装服务返回失败");
+            }
+        } else if (workspace && [workspace respondsToSelector:legacySelector]) {
             NSError *installError = nil;
             installed = ((BOOL (*)(id, SEL, NSURL *, NSDictionary *, NSError **))objc_msgSend)(
-                workspace, sel, [NSURL fileURLWithPath:copy], @{@"ApplicationType": @"User"}, &installError);
+                workspace, legacySelector, packageURL, options, &installError);
             if (!installed && error) {
                 *error = installError ?: FXPError(21, @"系统安装服务返回失败");
             }
@@ -765,14 +779,20 @@ static BOOL FXPOpenApplication(NSString *bundleID) {
 static BOOL FXPUninstallApplication(NSString *bundleID, NSError **error) {
     id workspace = FXPDefaultWorkspace();
     if (!workspace || !bundleID.length) return NO;
-    SEL sel = NSSelectorFromString(@"uninstallApplication:withOptions:error:");
-    if (![workspace respondsToSelector:sel]) {
+    NSError *localError = nil;
+    BOOL ok = NO;
+    SEL blockSelector = NSSelectorFromString(@"uninstallApplication:withOptions:error:usingBlock:");
+    SEL legacySelector = NSSelectorFromString(@"uninstallApplication:withOptions:error:");
+    if ([workspace respondsToSelector:blockSelector]) {
+        ok = ((BOOL (*)(id, SEL, NSString *, NSDictionary *, NSError **, id))objc_msgSend)(
+            workspace, blockSelector, bundleID, @{@"ApplicationType": @"User"}, &localError, nil);
+    } else if ([workspace respondsToSelector:legacySelector]) {
+        ok = ((BOOL (*)(id, SEL, NSString *, NSDictionary *, NSError **))objc_msgSend)(
+            workspace, legacySelector, bundleID, @{@"ApplicationType": @"User"}, &localError);
+    } else {
         if (error) *error = FXPError(22, @"当前系统不支持通过该接口卸载应用");
         return NO;
     }
-    NSError *localError = nil;
-    BOOL ok = ((BOOL (*)(id, SEL, NSString *, NSDictionary *, NSError **))objc_msgSend)(
-        workspace, sel, bundleID, @{@"ApplicationType": @"User"}, &localError);
     if (!ok && error) *error = localError ?: FXPError(22, @"卸载失败");
     return ok;
 }
