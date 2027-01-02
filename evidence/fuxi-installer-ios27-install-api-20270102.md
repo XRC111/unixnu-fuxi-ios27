@@ -224,6 +224,46 @@ accepts either a directory containing `Payload/` or a `.app` bundle directory di
   `FXPInstallDiagnostics()` (binary/plist presence, group container path, raw XPC probe reply,
   and `MIInstallOptions` description) in the alert/red-row error text.
 
+## Sixth change: installcoordinationd server entitlement gate found in decompiled daemon (iOS 26.1)
+
+Decompiled `installcoordinationd` (`iPhone18-3_26.1_23B85_Restore`,
+`InstallCoordination.framework/Support/InstallCoordination/IXSClientConnectionManager.mm:45`):
+
+```
+v8 = sub_10000D71C(connectionCopy, @"com.apple.private.InstallCoordination.allowed");
+if (v8) { ...accept connection... } else { ...log: Process %@ (pid %d) is missing
+  com.apple.private.InstallCoordination.allowed entitlement so rejecting connection attempt.; return NO; }
+```
+
+Without `com.apple.private.InstallCoordination.allowed = true` the daemon **rejects the XPC connection
+at `listener:shouldAcceptNewConnection:`**. Our previous entitlements only listed the Mach name in
+`mach-lookup.global-name` (which grants bootstrap lookup, not XPC acceptance by the daemon) and only
+had `allowedSPI = [Install, InstallForLaunchServices]`. That rejection makes
+`stagingLocationForInstallLocation` / coordinator calls fail immediately with a connection error,
+which `_beginInstallForURL` wrapped as `"Failed to create temporary staging directory for installation"`.
+
+Other server gates confirmed in the same decompiled sources:
+- `_remote_stagingLocationForInstallLocation` (`IXSClientConnection.mm:3831`) delegates staging creation
+  to `MIHelperServiceFrameworkClient` (`MobileInstallationHelperService`, which AppSync patches) and
+  issues an `APP_SANDBOX_READ_WRITE` sandbox extension for the resolved URL.
+- `_remote_setAppAssetPromiseUUID` (`IXSCoordinatedAppInstall.mm:10133`) checks `allowedSPI` contains
+  `@"InstallLocalProvisioned"`.
+- Uninstall (`IXSClientConnection.mm:3258`) accepts either boolean
+  `com.apple.private.InstallCoordination.uninstall` or `allowedSPI` `UninstallForLaunchServices`.
+- `LSApplicationWorkspace` `uninstallApplication:withOptions:error:usingBlock:` is also an
+  unconditional `-4` stub in iOS 26.1 `CoreServices` (`LSApplicationWorkspace.mm:2793`).
+- launchd cache (`wifi-prebuilt/xpc/launchd.plist`) confirms `com.apple.installcoordinationd` is an
+  on-demand daemon with binary
+  `/System/Library/PrivateFrameworks/InstallCoordination.framework/Support/installcoordinationd`
+  (not `/usr/libexec/installcoordinationd`) and `MachServices` including `com.apple.installcoordinationd`.
+
+Changes:
+- `installer/FuxiInstaller.entitlements` adds boolean
+  `com.apple.private.InstallCoordination.allowed` and `com.apple.private.InstallCoordination.uninstall`,
+  and extends `allowedSPI` with `InstallLocalProvisioned` and `UninstallForLaunchServices`.
+- `FXPUninstallApplication` uses `IXAppInstallCoordinator` non-interactive uninstall first on iOS 26+.
+- Diagnostics `bin=` check now uses the real `Support/installcoordinationd` path.
+
 ## Reproduction notes
 
 Serial console capture during the failing attempt is flooded by fuxi-logdump FXLOG relay

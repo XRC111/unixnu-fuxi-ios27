@@ -755,7 +755,7 @@ static NSString *FXPErrorChain(NSError *err, int depth) {
 
 static NSString *FXPInstallDiagnostics(id options) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    BOOL bin = [fm fileExistsAtPath:@"/usr/libexec/installcoordinationd"];
+    BOOL bin = [fm fileExistsAtPath:@"/System/Library/PrivateFrameworks/InstallCoordination.framework/Support/installcoordinationd"];
     BOOL plist = [fm fileExistsAtPath:@"/System/Library/LaunchDaemons/com.apple.installcoordinationd.plist"];
     NSMutableString *out = [NSMutableString stringWithFormat:@"icd bin=%d plist=%d\n", bin, plist];
 
@@ -1099,6 +1099,38 @@ static BOOL FXPOpenApplication(NSString *bundleID) {
 }
 
 static BOOL FXPUninstallApplication(NSString *bundleID, NSError **error) {
+    if (!bundleID.length) {
+        if (error) *error = FXPError(22, @"缺少 bundleID");
+        return NO;
+    }
+    // LSApplicationWorkspace uninstall entry points are also -4 stubs on iOS 26+;
+    // use IXAppInstallCoordinator non-interactive uninstall there first.
+    dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
+    dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_NOW);
+    Class coordinator = NSClassFromString(@"IXAppInstallCoordinator");
+    if (coordinator) {
+        SEL fullSel = NSSelectorFromString(
+            @"uninstallAppWithBundleID:requestUserConfirmation:waitForDeletion:error:");
+        SEL simpleSel = NSSelectorFromString(@"uninstallAppWithBundleID:error:");
+        NSError *localError = nil;
+        BOOL ok = NO;
+        if ([coordinator respondsToSelector:fullSel]) {
+            ok = ((BOOL (*)(id, SEL, NSString *, BOOL, BOOL, NSError **))objc_msgSend)(
+                coordinator, fullSel, bundleID, NO, YES, &localError);
+        } else if ([coordinator respondsToSelector:simpleSel]) {
+            ok = ((BOOL (*)(id, SEL, NSString *, NSError **))objc_msgSend)(
+                coordinator, simpleSel, bundleID, &localError);
+        } else {
+            localError = FXPError(22, @"当前系统缺少 coordinator 卸载接口");
+        }
+        if (!ok && error) {
+            NSString *msg = localError ? FXPErrorChain(localError, 0) : @"卸载失败";
+            *error = [NSError errorWithDomain:FXPErrorDomain code:(localError ? localError.code : 22)
+                                     userInfo:@{NSLocalizedDescriptionKey:
+                                                    [NSString stringWithFormat:@"[IX-un] %@", FXPClip(msg, 600)]}];
+        }
+        return ok;
+    }
     id workspace = FXPDefaultWorkspace();
     if (!workspace || !bundleID.length) return NO;
     NSError *localError = nil;

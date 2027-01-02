@@ -12,11 +12,17 @@
 	<array>
 		<string>Install</string>
 		<string>InstallForLaunchServices</string>
+		<string>InstallLocalProvisioned</string>
+		<string>UninstallForLaunchServices</string>
 	</array>
 	<key>com.apple.security.exception.mach-lookup.global-name</key>
 	<array>
 		<string>com.apple.mobile.installd</string>
 		<string>com.apple.installcoordinationd</string>
 	</array>
+	<key>com.apple.private.InstallCoordination.allowed</key>
+	<true/>
+	<key>com.apple.private.InstallCoordination.uninstall</key>
+	<true/>
 </dict>
 </plist>
