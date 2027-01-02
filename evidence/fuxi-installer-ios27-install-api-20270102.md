@@ -113,7 +113,48 @@ old `ApplicationType: User`-only dictionary was carried over from the legacy cal
   The progress block, return-value handling and error propagation are unchanged.
 - `installTapped` passes `info.bundleIdentifier` into `FXPInstallIPA`.
 
-Device retest pending the next package CI image built from this commit.
+## Second device retest (package CI run 53273131413, commit 25601af)
+
+Package CI succeeded (31/31 steps, artifact 18457973036, `boot.img` sha256
+`355e74c46011e2079f470a1e21d29b664e81c47d87492f12bfcd03f79c3edaa7`). The payload's
+`FuxiInstaller` executable was decompressed: 215,680 bytes, sha256
+`88f4bbcfc7d87865a58c8c106ec68000321e109fb3bb41d91e281061120f6c41` (matches `gpuaddon.json`),
+and contains `AllowInstallLocalProvisioned`, `CFBundleIdentifier` and the usingBlock selectors.
+
+The image booted to the lock screen/home screen with Wi-Fi available. FuxiInstaller parsed
+`PiliPlus.ipa` again and 一键安装 was tapped. After dismissing a system low-battery alert,
+the install failure alert was visible. Pixel comparison at native 180x400 against the e628d27
+failure screenshot: the alert message region (8,170)-(172,225) and the red error row region
+(8,300)-(178,345) both have max pixel difference 0 (byte-identical after same dimming); only the
+status-bar clock/battery pixels differ. So the result is still the identical
+`安装失败……OSStatus 错误 -4` even with the modern option set.
+
+Conclusion: choosing `installApplication:withOptions:error:usingBlock:` plus
+`CFBundleIdentifier/AllowInstallLocalProvisioned` is still refused with `-4` on this iOS 27
+device (either the selector is not effectively available on the workspace instance or
+LaunchServices refuses this route). Need another install route.
+
+## Third fix (InstallCoordination route fallback)
+
+`iamjhe08/Sevenfold` `Shared/Apps/SFApplicationSigning.m` documents that on iOS 26+ several
+install routes are tried in order because which one works depends on the device state:
+route 1 is LSApplicationWorkspace usingBlock (which failed here), route 2 is
+`IXAppInstallCoordinator -installApplication:options:completion:` with `MIInstallOptions`.
+
+`installer/FuxiInstaller.m` now adds `FXPInstallViaCoordinator(NSURL *, NSString *bundleID,
+NSError **)` after the LSApplicationWorkspace usingBlock attempt fails:
+
+- `dlopen` MobileInstallation + InstallCoordination; resolve `MIInstallOptions`,
+  `IXAppInstallCoordinator` and `installApplication:options:completion:`.
+- Build options via KVC exactly as Sevenfold: `installTargetType = @1`,
+  `allowLocalProvisioned = @YES`, `developerInstall = @YES`, `userInitiated = @YES`,
+  `bundleIdentifier = bundleID`.
+- Invoke the coordinator through `objc_msgSend` with completion block `^(id identity,
+  NSError *error)`, wait on a dispatch semaphore (max 180 s), treat nil `NSError` as success.
+- If all routes fail, the reported NSError is the coordinator error (or workspace error) with a
+  temporary `[IX] ` prefix so the next screenshot can identify which route was tried.
+
+Device retest pending package CI for this commit.
 
 ## Reproduction notes
 

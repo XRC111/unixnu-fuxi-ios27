@@ -9,6 +9,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#import <dispatch/dispatch.h>
 #import <zlib.h>
 #import <stdio.h>
 #import <string.h>
@@ -721,6 +722,61 @@ static id FXPProxyValue(id proxy, NSString *selectorName) {
     return ((id (*)(id, SEL))objc_msgSend)(proxy, sel);
 }
 
+// iOS 26/27 install route 2: InstallCoordination / IXAppInstallCoordinator. Several public
+// implementations try LSApplicationWorkspace usingBlock: first and fall back to this modern
+// coordinator API (with MIInstallOptions) when LaunchServices refuses the install.
+static BOOL FXPInstallViaCoordinator(NSURL *packageURL, NSString *bundleID, NSError **error) {
+    dlopen("/System/Library/PrivateFrameworks/MobileInstallation.framework/MobileInstallation", RTLD_NOW);
+    dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_NOW);
+    Class optionsClass = NSClassFromString(@"MIInstallOptions");
+    Class coordinator = NSClassFromString(@"IXAppInstallCoordinator");
+    SEL selector = NSSelectorFromString(@"installApplication:options:completion:");
+    if (!optionsClass || !coordinator || ![coordinator respondsToSelector:selector]) {
+        if (error) *error = FXPError(23, @"当前系统缺少 IXAppInstallCoordinator 安装接口");
+        return NO;
+    }
+    id options = [[optionsClass alloc] init];
+    @try {
+        [options setValue:@1 forKey:@"installTargetType"];
+        [options setValue:@YES forKey:@"allowLocalProvisioned"];
+        [options setValue:@YES forKey:@"developerInstall"];
+        [options setValue:@YES forKey:@"userInitiated"];
+        [options setValue:bundleID forKey:@"bundleIdentifier"];
+    } @catch (NSException *exception) {
+        if (error) {
+            *error = FXPError(23, [NSString stringWithFormat:@"无法构造 MIInstallOptions：%@",
+                                   exception.reason ?: @"unknown"]);
+        }
+        return NO;
+    }
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block NSError *installError = nil;
+    void (^completion)(id, NSError *) = ^(id identity, NSError *completionError) {
+        (void)identity;
+        installError = completionError;
+        dispatch_semaphore_signal(semaphore);
+    };
+    @try {
+        ((void (*)(id, SEL, NSURL *, id, void (^)(id, NSError *)))objc_msgSend)(
+            coordinator, selector, packageURL, options, completion);
+    } @catch (NSException *exception) {
+        if (error) {
+            *error = FXPError(23, [NSString stringWithFormat:@"调用安装协调器异常：%@",
+                                   exception.reason ?: @"unknown"]);
+        }
+        return NO;
+    }
+    if (dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 180 * NSEC_PER_SEC)) != 0) {
+        if (error) *error = FXPError(23, @"系统安装协调器超时");
+        return NO;
+    }
+    if (installError != nil) {
+        if (error) *error = installError;
+        return NO;
+    }
+    return YES;
+}
+
 static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error) {
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!bundleID.length) {
@@ -750,24 +806,32 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
         // (it now fails with OSStatus -4, unimpErr); the usingBlock: variant is the supported API.
         SEL blockSelector = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
         SEL legacySelector = NSSelectorFromString(@"installApplication:withOptions:error:");
+        NSError *workspaceError = nil;
         if (workspace && [workspace respondsToSelector:blockSelector]) {
             NSError *installError = nil;
             void (^progress)(NSDictionary *) = ^(NSDictionary *step) { (void)step; };
             installed = ((BOOL (*)(id, SEL, NSURL *, NSDictionary *, NSError **,
                                    void (^)(NSDictionary *)))objc_msgSend)(
                 workspace, blockSelector, packageURL, options, &installError, progress);
-            if (!installed && error) {
-                *error = installError ?: FXPError(21, @"系统安装服务返回失败");
-            }
+            if (!installed) workspaceError = installError ?: FXPError(21, @"系统安装服务返回失败");
         } else if (workspace && [workspace respondsToSelector:legacySelector]) {
             NSError *installError = nil;
             installed = ((BOOL (*)(id, SEL, NSURL *, NSDictionary *, NSError **))objc_msgSend)(
                 workspace, legacySelector, packageURL, options, &installError);
+            if (!installed) workspaceError = installError ?: FXPError(21, @"系统安装服务返回失败");
+        } else {
+            workspaceError = FXPError(21, @"当前系统缺少 LSApplicationWorkspace 安装接口");
+        }
+        if (!installed) {
+            NSError *coordinatorError = nil;
+            installed = FXPInstallViaCoordinator(packageURL, bundleID, &coordinatorError);
             if (!installed && error) {
-                *error = installError ?: FXPError(21, @"系统安装服务返回失败");
+                NSError *failure = coordinatorError ?: workspaceError ?: FXPError(23, @"所有安装路径均失败");
+                NSString *description = failure.localizedDescription ?: @"安装失败";
+                *error = [NSError errorWithDomain:FXPErrorDomain code:failure.code
+                                         userInfo:@{NSLocalizedDescriptionKey:
+                                                        [NSString stringWithFormat:@"[IX] %@", description]}];
             }
-        } else if (error) {
-            *error = FXPError(21, @"当前系统缺少 LSApplicationWorkspace 安装接口");
         }
     } else if (error) {
         *error = copyError ?: FXPError(20, @"无法复制安装包到临时目录");
