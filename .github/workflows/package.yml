@@ -31,7 +31,10 @@ permissions:
 
 concurrency:
   group: package-${{ github.ref }}
-  cancel-in-progress: true
+  # A full macOS image build takes ~40 min. Cancelling in progress makes each
+  # workflow_dispatch ~15 min apart kill the running build and leave no logs,
+  # so the chain can never reach a green image. Queue instead.
+  cancel-in-progress: false
 
 jobs:
   package:
