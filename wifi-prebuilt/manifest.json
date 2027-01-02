@@ -1,0 +1,86 @@
+{
+  "format": 1,
+  "purpose": "Prebuilt Wi-Fi userspace, WCN7850 firmware and merged launchd cache for the fuxi iOS 27 4K-page GPU addon.",
+  "source": {
+    "upstream_repo": "UniXNU/UniXNU-fuxi",
+    "workflow_run": 53254374931,
+    "workflow_head": "e3536e74",
+    "artifact": "images-ios-27.0.1-24A446-v57ap-16k-12gb",
+    "artifact_id": 18447719396,
+    "note": "Extracted from upstream gpuaddon entries (wifi-bin/, etc/wifi/, daemons/{org.unixnu.wifi.supplicant,org.unixnu.fuxi.logdump}.plist, firmware/ath12k/WCN7850/hw2.0/*, xpc/*)."
+  },
+  "resign": {
+    "tool": "rcodesign 0.29.0 (apple-codesign)",
+    "reason": "Upstream wifi-bin Mach-Os are signed with 16384-byte code pages; this 4K-page kernel requires 4096-byte code pages (verified via LC_CODE_SIGNATURE CodeDirectory pageSize).",
+    "arguments": [
+      "--digest",
+      "sha256"
+    ],
+    "binaries": {
+      "bin/unixnu-wpa_supplicant": {
+        "binary_identifier": "org.unixnu.wifi.supplicant",
+        "entitlements": "com.apple.private.security.no-container",
+        "cdhash": "1d2a4540a650b55fc3ce536b392eb443f2962c11",
+        "pagesize": 4096
+      },
+      "bin/fuxi-logdump": {
+        "binary_identifier": "org.unixnu.fuxi.logdump",
+        "entitlements": "original signing entitlements (logging diagnostic/stream, no-container, platform-application)",
+        "cdhash": "7f69fd5523a247ad22f4fee901a9dfdb7f31952e",
+        "pagesize": 4096
+      }
+    }
+  },
+  "addon_prefixes": {
+    "wifi-bin": "bin",
+    "etc/wifi": "etc/wifi",
+    "daemons": "daemons",
+    "firmware/ath12k/WCN7850/hw2.0": "firmware",
+    "xpc": "xpc"
+  },
+  "cdhashes": {
+    "launchd_cache_loader": "3b61990e47e86c17032e97e298dcd6195c33128d"
+  },
+  "files": {
+    "bin/unixnu-wpa_supplicant": {
+      "bytes": 910704,
+      "sha256": "43901c7f57141b8a3f282970d85a80ac8e91d893081007b63adc95e198ea5823"
+    },
+    "bin/fuxi-logdump": {
+      "bytes": 58464,
+      "sha256": "20240c4f4fc1c8e38f77e4f284b7b619789d926ad31bee3d58d616d31f4e673f"
+    },
+    "etc/wifi/wpa_supplicant.conf": {
+      "bytes": 67,
+      "sha256": "c18936105445cf6a6ab1a5b2078a248dcd1874a96d7b2b43bf332a99f1fa7036"
+    },
+    "daemons/org.unixnu.wifi.supplicant.plist": {
+      "bytes": 769,
+      "sha256": "9fcc217f1f19b755d485dc1829a860b587ee4110d9e7198f75abacf52aa50c0a"
+    },
+    "daemons/org.unixnu.fuxi.logdump.plist": {
+      "bytes": 545,
+      "sha256": "85f90cdec0bd3bc9929979ab9c03c4eb63e8f0b8735199446d392aced282bd75"
+    },
+    "xpc/launchd.plist": {
+      "bytes": 1362085,
+      "sha256": "99f1b97b4ccff8d09c3644fe008fd782ac014143891d2136a4cd84957de9b0e4"
+    },
+    "xpc/launchd.plist.sig": {
+      "bytes": 2922,
+      "sha256": "6075647aae986af608413f62a1b8085d82346588fbb004c2cef7c4f3ecbbb780"
+    },
+    "firmware/amss.bin": {
+      "bytes": 6090816,
+      "sha256": "43aadfd3df887f27de74020273aee484bac6a31dd53068f91baf2a9b094d6a68"
+    },
+    "firmware/board-2.bin": {
+      "bytes": 2431968,
+      "sha256": "6a98237c743d864773a547e81e23f0c6dc721dcd7331926bee7381e2152e00fd"
+    },
+    "firmware/m3.bin": {
+      "bytes": 299660,
+      "sha256": "0e72f44df7defc269fe92dcea25d4d409046c04b77d41c510c52879b3dfc1055"
+    }
+  }
+}

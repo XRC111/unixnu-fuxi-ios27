@@ -188,6 +188,7 @@ jobs:
             --output-addon "$RUNNER_TEMP/gpuaddon.bin" \
             --output-trust "$RUNNER_TEMP/owner-trust.bundle" \
             --target ios27 \
+            --wifi-prebuilt wifi-prebuilt \
             --appsync \
             --nativemetal
       - name: save appsync signer cache

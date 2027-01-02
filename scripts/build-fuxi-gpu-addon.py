@@ -6,6 +6,7 @@ CDHash verification. With --appsync it also mounts the OS DMG to build the UniXN
 (installd / MobileInstallationHelperService / SpringBoard hooks) and the built-in FuxiInstaller.app.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -942,6 +943,48 @@ def ensure_os_launchd_plist(unixnu, device, os_profile, dest, keep_dmg, mod, wor
     return dest
 
 
+def verify_wifi_prebuilt(prebuilt):
+    """Validate the checked-in wifi-prebuilt/ bundle and return its manifest.
+
+    The bundle carries the pre-signed (4K-page) unixnu-wpa_supplicant and
+    fuxi-logdump, the merged launchd cache with its detached signature, the
+    wifi launchd jobs, wpa_supplicant.conf and the WCN7850 firmware.  The
+    normal CI step only checks this directory in; this function refuses any
+    file whose size or SHA-256 differs from manifest.json so a stale or
+    partially copied bundle cannot replace the radio firmware silently.
+    """
+    manifest_path = prebuilt / 'manifest.json'
+    if not manifest_path.is_file():
+        raise SystemExit(f'wifi-prebuilt manifest missing: {manifest_path}')
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    files = manifest.get('files') or {}
+    required = {
+        'bin/unixnu-wpa_supplicant', 'bin/fuxi-logdump',
+        'etc/wifi/wpa_supplicant.conf',
+        'daemons/org.unixnu.wifi.supplicant.plist',
+        'daemons/org.unixnu.fuxi.logdump.plist',
+        'xpc/launchd.plist', 'xpc/launchd.plist.sig',
+        'firmware/amss.bin', 'firmware/board-2.bin', 'firmware/m3.bin',
+    }
+    missing = sorted(required - set(files))
+    if missing:
+        raise SystemExit('wifi-prebuilt manifest misses: ' + ', '.join(missing))
+    for relative, expected in sorted(files.items()):
+        source = prebuilt / relative
+        if not source.is_file():
+            raise SystemExit(f'wifi-prebuilt file missing: {source}')
+        data = source.read_bytes()
+        if len(data) != expected.get('bytes') or hashlib.sha256(data).hexdigest() != expected.get('sha256'):
+            raise SystemExit(f'wifi-prebuilt file differs from manifest: {relative}')
+        if relative.startswith('bin/'):
+            if data[:4] != b'\xcf\xfa\xed\xfe':
+                raise SystemExit(f'wifi-prebuilt binary is not a thin Mach-O: {relative}')
+            if not os.access(source, os.X_OK):
+                raise SystemExit(f'wifi-prebuilt binary lost its executable bit: {relative}')
+    print(f'wifi-prebuilt: {len(files)} files verified ({sum(v["bytes"] for v in files.values())} bytes)')
+    return manifest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--unixnu', type=Path, required=True, help='Path to the UniXNU checkout')
@@ -950,6 +993,7 @@ def main():
     parser.add_argument('--output-trust', type=Path, required=True, help='Output owner trust bundle path')
     parser.add_argument('--target', choices=('ios27', 'ios', 'macos27'), default='ios27')
     parser.add_argument('--wifi', action='store_true', help='Bundle signed unixnu-wpa_supplicant, WCN7850 firmware, and merged launchd cache')
+    parser.add_argument('--wifi-prebuilt', type=Path, default=None, help='Stage the checked-in wifi-prebuilt/ bundle (4K-page signed wifi binaries, WCN7850 firmware, merged launchd cache) instead of building Wi-Fi userspace; ignored when --wifi is given')
     parser.add_argument('--nativemetal', action='store_true', help='Also build UniXNU NativeMetal as NativeAdrenoMetalNM.bundle alongside m2v NativeAdrenoMetal.bundle (gpu-nm=1 selects it at boot)')
     parser.add_argument('--appsync', action='store_true', help='Bundle the UniXNU AppSync adapter for unsigned IPAs and the built-in FuxiInstaller.app under applications/')
     parser.add_argument('--os', default='ios-27.0.1-24A446-v57ap', help='OS profile name for OS asset extraction (--wifi / --appsync)')
@@ -1107,6 +1151,27 @@ def main():
                 check=True,
             )
             candidate_addon = combined_addon
+        elif args.wifi_prebuilt and args.target != 'macos27':
+            # Offline Wi-Fi path: CI has no build-wifi-userspace.py/Ath12kWifi checkout, so stage the
+            # checked-in, device-verified 4K bundle instead. addon_hashes() below derives the owner-trust
+            # CDHashes for both wifi-bin Mach-Os and (through the detached .plist.sig) the launchd cache.
+            prebuilt = args.wifi_prebuilt.expanduser().resolve()
+            wifi_prebuilt_manifest = verify_wifi_prebuilt(prebuilt)
+            prebuilt_addon = work / 'gpuaddon-wifi-prebuilt.bin'
+            subprocess.run(
+                [sys.executable, str(unixnu / 'scripts/addon-add-dir.py'),
+                 str(candidate_addon), str(prebuilt_addon),
+                 'wifi-bin', str(prebuilt / 'bin'),
+                 'etc/wifi', str(prebuilt / 'etc/wifi'),
+                 'daemons', str(prebuilt / 'daemons'),
+                 'firmware/ath12k/WCN7850/hw2.0', str(prebuilt / 'firmware'),
+                 'xpc', str(prebuilt / 'xpc')],
+                cwd=unixnu,
+                check=True,
+            )
+            candidate_addon = prebuilt_addon
+            wifi_report = dict(wifi_prebuilt_manifest)
+            wifi_report['prebuilt'] = True
         system_executables = {}
         if need_appsync:
             appsync_dir = work / 'appsync'

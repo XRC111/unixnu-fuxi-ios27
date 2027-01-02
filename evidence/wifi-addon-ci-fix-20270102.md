@@ -87,9 +87,20 @@ because the inserted launchd_cache_loader cdhash had a one-nibble typo
 `D:\code\_ios27\make_wifi_fix_img.py`, `patch_trustcache.py`, `tools/.../rcodesign.exe`,
 `wifi_merge/up/`, `boot_wifi_fix3.img`, `wifi_fix3_boot.log`.
 
-## Remaining
+## Repository integration (CI)
 
-The repair is in a RAM-booted test image. To make CI artifacts work on Wi-Fi out of the box,
-the package workflow must build/stage the wifi userspace + firmware (the `--wifi` addon path)
-into `gpuaddon.bin`, including 4K-page signing for 4K builds; our fork currently lacks the
-`scripts/build-wifi-userspace.py` and Ath12kWifi component checkout that path expects.
+`wifi-prebuilt/` now carries the device-verified bundle (11,158,000 bytes, 10 files + manifest
+with sizes/SHA-256): the two 4K re-signed Mach-Os under `bin/`, `etc/wifi/wpa_supplicant.conf`,
+both wifi launchd jobs under `daemons/`, `firmware/{amss.bin,board-2.bin,m3.bin}`, and
+`xpc/launchd.plist` + `.sig`. `scripts/build-fuxi-gpu-addon.py` gained `--wifi-prebuilt DIR`:
+it verifies the manifest, stages the five addon prefixes (`wifi-bin`, `etc/wifi`, `daemons`,
+`firmware/ath12k/WCN7850/hw2.0`, `xpc`), and then the existing `mod.addon_hashes()` call
+derives the owner-trust CDHashes for both wifi-bin Mach-Os and for the detached launchd cache
+(`3b61990e47e86c17032e97e298dcd6195c33128d`) automatically. `.github/workflows/package.yml`
+passes `--wifi-prebuilt wifi-prebuilt` in the "gpu addon and owner trust" step. The `--wifi`
+source-build path is still tried first when requested; the prebuilt path is used because this
+fork lacks `scripts/build-wifi-userspace.py` and the Ath12kWifi component checkout.
+
+CI verification of the rebuilt artifact is pending; the manual image above used the identical
+files and entries (the prebuilt `bin/` files are byte-identical to the re-signed binaries
+staged into `boot_wifi_fix3.img`).
