@@ -806,7 +806,7 @@ static NSString *FXPInstallDiagnostics(id options) {
             void *msg = dictCreate(NULL, NULL, 0);
             __block NSString *xpcDesc = nil;
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-            sendReply(conn, msg, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(void *reply) {
+            sendReply(conn, msg, (__bridge void *)dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(void *reply) {
                 if (reply) {
                     char *d = descFn(reply);
                     if (d) { xpcDesc = [NSString stringWithUTF8String:d]; free(d); }
@@ -1175,6 +1175,7 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
         SEL blockSelector = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
         SEL legacySelector = NSSelectorFromString(@"installApplication:withOptions:error:");
         NSError *workspaceError = nil;
+        NSError *directError = nil;
         if (workspace && [workspace respondsToSelector:blockSelector]) {
             NSError *installError = nil;
             void (^progress)(NSDictionary *) = ^(NSDictionary *step) { (void)step; };
@@ -1193,7 +1194,6 @@ static BOOL FXPInstallIPA(NSString *ipaPath, NSString *bundleID, NSError **error
         if (!installed) {
             // Route C first: direct installd via MobileInstallationInstallApp (no installcoordinationd
             // dependency). If it fails, fall back to IXAppInstallCoordinator (.app dir then .ipa).
-            NSError *directError = nil;
             installed = FXPInstallDirectViaInstalld(copy, bundleID, &directError);
             if (installed) {
                 NSLog(@"[FuxiInstaller] installed via direct installd route");
